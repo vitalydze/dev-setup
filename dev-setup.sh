@@ -229,20 +229,20 @@ login_github() {
     say "Открой https://github.com/login/device, введи код из строки ниже и нажми Authorize."
     say "Скрипт ждёт подтверждения и сам пойдёт дальше."
     local t
-    until gh_as_claude auth login -h github.com -p https --web -s project,workflow </dev/null; do
+    until gh_as_claude auth login -h github.com -p https --web -s project,workflow,read:packages </dev/null; do
       read -r -s -p "    Вход не прошёл. Enter — ещё раз по коду; или вставь classic-токен (ввод скрыт): " t \
         || die "Ввод оборвался — запусти скрипт снова"
       echo
       [[ -n $t ]] || continue
       printf '%s\n' "$t" | gh_as_claude auth login -h github.com -p https --with-token && break
-      warn "Токен не принят: нужен classic с правами repo, read:org, project, workflow"
+      warn "Токен не принят: нужен classic с правами repo, read:org, project, workflow, read:packages"
     done
   fi
   gh_as_claude auth setup-git </dev/null
 
   local scopes s
   scopes=$(gh_as_claude api -i user </dev/null 2>/dev/null | tr -d '\r' | awk -F': ' 'tolower($1)=="x-oauth-scopes"{print $2}')
-  for s in repo read:org project workflow; do
+  for s in repo read:org project workflow read:packages; do
     [[ ", $scopes," == *", $s,"* ]] || warn "У входа в GitHub нет права $s — запусти: sudo -u $CLAUDE_USER -H gh auth refresh -s $s"
   done
   [[ ", $scopes," != *", delete_repo,"* ]] \

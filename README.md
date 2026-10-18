@@ -59,7 +59,7 @@ sudo bash dev-setup.sh
 
 - **Сессия оборвалась** — зайди снова и запусти `sudo bash dev-setup.sh`. Сделанное пропускается, имена пользователей запомнены.
 - **Ошибка на шаге** — скрипт показывает хвост лога. Весь лог: `/root/dev-setup.log`.
-- **Вход в GitHub по коду не проходит** — Enter повторяет попытку. Запасной путь — вставить classic-токен: github.com/settings/tokens, права `repo`, `read:org`, `project`, `workflow`. Fine-grained токен не подойдёт: он не работает с личными GitHub Projects.
+- **Вход в GitHub по коду не проходит** — Enter повторяет попытку. Запасной путь — вставить classic-токен: github.com/settings/tokens, права `repo`, `read:org`, `project`, `workflow`, `read:packages`. Fine-grained токен не подойдёт: он не работает с личными GitHub Projects.
 - **Remote Control не поднялся** — открой его экран: `sudo -iu claude tmux attach -t rc`. Если там вопрос, ответь `y`. Выйти из tmux: `Ctrl+B`, затем `d`.
 - **Claude пишет `permission denied … docker.sock`** — запусти `sudo bash dev-setup.sh` ещё раз: он перезапустит Remote Control с доступом к Docker.
 
@@ -100,5 +100,5 @@ sudo -u work -H sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys
 - Пользователи Claude, IntelliJ и GitHub Actions в группе docker, а это фактически права root на сервере. Так задумано: Claude управляет контейнерами, IntelliJ их видит, GitHub Actions запускает `docker compose`.
 - Поэтому ключ в секретах GitHub тоже даёт права root на сервере — любому, кто может менять workflow в этом репозитории.
 - Пользователь Claude не может войти по SSH и не имеет sudo.
-- Вход в GitHub по коду: права `repo`, `read:org`, `gist`, `project`, `workflow`, без удаления репозиториев. Отозвать: github.com/settings/applications → GitHub CLI (отзывается сразу на всех устройствах).
+- Вход в GitHub по коду: права `repo`, `read:org`, `gist`, `project`, `workflow`, `read:packages`, без удаления репозиториев. Отозвать: github.com/settings/applications → GitHub CLI (отзывается сразу на всех устройствах).
 - Подписи Claude в коммитах и запросах на слияние отключены.
