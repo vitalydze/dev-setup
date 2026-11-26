@@ -33,7 +33,10 @@ main() {
     flock 9
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y --no-install-recommends openssh-server ca-certificates
+    apt-get install -y --no-install-recommends openssh-server ca-certificates ufw
+    ufw default deny incoming
+    ufw allow 22,443/tcp
+    ufw --force enable
     if ! command -v docker >/dev/null; then
         apt-get install -y --no-install-recommends docker.io
     fi
