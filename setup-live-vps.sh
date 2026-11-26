@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Подготовка live.vps для деплоя Selvie через GitHub Actions.
-# Запуск на Ubuntu 22.04 или 24.04: sudo bash setup-live-vps.sh
+# Запуск на Ubuntu 22.04, 24.04 или 26.04: sudo bash setup-live-vps.sh
 set -euo pipefail
 
 setup_key() {
@@ -25,8 +25,8 @@ main() {
         exit 1
     fi
     source /etc/os-release
-    if [[ $ID != ubuntu || ! $VERSION_ID =~ ^(22|24)\.04$ ]]; then
-        echo 'Поддерживается Ubuntu 22.04 и 24.04.' >&2
+    if [[ $ID != ubuntu || ! $VERSION_ID =~ ^(22|24|26)\.04$ ]]; then
+        echo 'Поддерживается Ubuntu 22.04, 24.04 и 26.04.' >&2
         exit 1
     fi
     exec 9>/run/setup-live-vps.lock
