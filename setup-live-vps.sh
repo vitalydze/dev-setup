@@ -19,6 +19,71 @@ authorize_key() {
     grep -qxF -- "$public" "$file" || printf '\n%s\n' "$public" >> "$file"
 }
 
+setup_ssh_password_lockout() (
+    local pam_dir=/etc/pam.d
+    local auth_profile=setup-live-vps-sshd-auth
+    local options='silent deny=3 fail_interval=300 unlock_time=600 even_deny_root root_unlock_time=600 dir=/run/setup-live-vps-ssh-faillock'
+    local tmp_dir
+
+    if ! /usr/sbin/sshd -T | awk '
+        $1 == "usepam" { enabled = ($2 == "yes") }
+        $1 == "pamservicename" && $2 != "sshd" { custom_service = 1 }
+        END { exit !(enabled && !custom_service) }
+    '; then
+        echo 'Для ограничения паролей нужен UsePAM yes со стандартным PAM-сервисом sshd.' >&2
+        exit 1
+    fi
+
+    tmp_dir=$(mktemp -d "$pam_dir/.setup-live-vps.XXXXXX")
+    trap 'rm -rf -- "$tmp_dir"' EXIT
+
+    # Сохраняем обычные модули проверки пароля и их переходы в отдельном профиле SSH.
+    if ! awk -v opts="$options" '
+        BEGIN { print "auth requisite pam_faillock.so preauth " opts }
+        /^[[:space:]]*(#|$)/ { next }
+        $1 == "auth" && $2 == "requisite" && $3 == "pam_deny.so" {
+            deny++
+            print "auth [default=die] pam_faillock.so authfail " opts
+            print "auth required pam_faillock.so authsucc " opts
+            next
+        }
+        $1 != "auth" || $2 ~ /^(include|substack|sufficient)$/ || /=(done|die|reset)([[:space:]]|\])/ || /pam_faillock[.]so/ {
+            unsupported = 1
+        }
+        { print }
+        END { exit !(deny == 1 && !unsupported) }
+    ' "$pam_dir/common-auth" > "$tmp_dir/$auth_profile"; then
+        echo 'Нестандартный стек common-auth. Настройки PAM для SSH не изменены.' >&2
+        exit 1
+    fi
+
+    # OpenSSH проверяет ключи отдельно. Правило затрагивает только секцию PAM auth.
+    if ! awk -v profile="$auth_profile" '
+        ($1 == "@include" && $2 == "common-auth") ||
+        ($1 == "auth" && $2 == "include" && $3 == profile) {
+            matches++
+            print "auth include " profile
+            next
+        }
+        $1 == "auth" || $1 == "-auth" { unsupported = 1 }
+        { print }
+        END { exit !(matches == 1 && !unsupported) }
+    ' "$pam_dir/sshd" > "$tmp_dir/sshd"; then
+        echo 'Нестандартный стек sshd. Настройки PAM для SSH не изменены.' >&2
+        exit 1
+    fi
+
+    chmod 0644 "$tmp_dir/$auth_profile"
+    chmod --reference="$pam_dir/sshd" "$tmp_dir/sshd"
+    chown --reference="$pam_dir/sshd" "$tmp_dir/sshd"
+    if ! cmp -s "$tmp_dir/$auth_profile" "$pam_dir/$auth_profile"; then
+        mv -fT -- "$tmp_dir/$auth_profile" "$pam_dir/$auth_profile"
+    fi
+    if ! cmp -s "$tmp_dir/sshd" "$pam_dir/sshd"; then
+        mv -fT -- "$tmp_dir/sshd" "$pam_dir/sshd"
+    fi
+)
+
 main() {
     if (( EUID != 0 )); then
         echo 'Запустите через sudo bash setup-live-vps.sh' >&2
@@ -33,7 +98,7 @@ main() {
     flock 9
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y --no-install-recommends openssh-server ca-certificates ufw
+    apt-get install -y --no-install-recommends openssh-server ca-certificates libpam-modules ufw
     ufw default deny incoming
     ufw allow 22,443/tcp
     ufw --force enable
@@ -67,6 +132,7 @@ main() {
     runuser -u github -- docker info >/dev/null
     runuser -u github -- docker compose version
     runuser -u github -- test -w /srv/deploy
+    setup_ssh_password_lockout
     cat <<EOF
 Готово. В vitalydze/selvie → Settings → Environments → prod укажите:
   Variables: PROD_SSH_HOST — адрес live.vps, PROD_SSH_PORT — его SSH-порт, PROD_SSH_USER — github.
