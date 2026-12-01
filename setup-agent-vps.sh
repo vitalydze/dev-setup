@@ -123,6 +123,9 @@ services:
     environment:
       OPEN_WEBUI_URL: http://open-webui:8080
       OIKB_CONFIG_DIR: /state
+      # Внутренний адрес Compose должен обходить HTTP-прокси.
+      NO_PROXY: &no_proxy "open-webui,localhost,127.0.0.1,\${NO_PROXY:-},\${no_proxy:-}"
+      no_proxy: *no_proxy
     volumes:
       - ./oikb.yaml:/config/oikb.yaml:ro
       - ./oikb-state:/state

@@ -117,7 +117,7 @@ sudo bash setup-agent-vps.sh
 
 ```bash
 sudo -iu agent
-gh auth login --git-protocol https --web
+gh auth login --git-protocol https --web --scopes read:packages
 gh auth setup-git
 git config --global user.name "$(gh api user --jq '.name // .login')"
 git config --global user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
