@@ -103,17 +103,18 @@ sudo -u work -H sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys
 - Вход в GitHub по коду: права `repo`, `read:org`, `gist`, `project`, `workflow`, `read:packages`, без удаления репозиториев. Отозвать: github.com/settings/applications → GitHub CLI (отзывается сразу на всех устройствах).
 - Подписи Claude в коммитах и запросах на слияние отключены.
 
-## Установка agent.vps
 
-`setup-agent-vps.sh` готовит Ubuntu 22.04, 24.04 или 26.04 для разработки с Claude Code. Нужен SSH-доступ с sudo. Скрипт ставит Git, GitHub CLI, tmux, JDK 21, Maven и Docker Compose, создаёт пользователя `agent` с каталогом `/srv/projects` и запускает Open WebUI. Повторный запуск сохраняет данные и настройки в `/opt/agent-vps` и Docker-томах.
+## Установка VPS для агентской разработки
 
-Запусти установщик из каталога репозитория.
+На новом VPS разработки установщик запускает Open Terminal как системную службу под пользователем `agent`. Рабочие копии лежат в `/srv/projects`. Для VPS с 1 vCPU и 2 ГиБ RAM оставляй короткие проверки локально, а основные сборки и тесты запускай в GitHub Actions для рабочей ветки или PR.
+
+Для Ubuntu 22.04, 24.04 или 26.04 выполни из каталога репозитория.
 
 ```bash
 sudo bash setup-agent-vps.sh
 ```
 
-Для разработки войди под `agent`, авторизуйся в GitHub и Claude Code и скачай нужный репозиторий.
+Авторизуйся в GitHub под пользователем службы и скачай рабочую копию.
 
 ```bash
 sudo -iu agent
@@ -122,29 +123,25 @@ gh auth setup-git
 git config --global user.name "$(gh api user --jq '.name // .login')"
 git config --global user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
 gh repo clone OWNER/REPO /srv/projects/REPO
-claude auth login
-cd /srv/projects/REPO
-claude
 ```
 
-Чтобы подключаться к этому проекту из приложения Claude, запусти `claude remote-control` в tmux.
+Из чата Open WebUI выбери терминал VPS, открой папку проекта и веди работу в отдельной ветке с PR.
 
-### Open WebUI и OIKB
+### Подключение из Strata
 
-Открой туннель с рабочего компьютера, подставив свой SSH-логин и адрес VPS.
+Open WebUI и OIKB разворачиваются на `in.gate.vps`. Для переноса используй конфигурацию Strata, сохрани рабочий `.env` и данные тома `strata_webui-data`. Настрой домен HTTPS и прокси на принимающем узле. Существующий Compose ссылается на сеть `selvie` и маршрутизацию прежнего хоста. [Репозиторий Strata](https://github.com/vitalydze/strata)
+
+Для приватного соединения между узлами используй VPN. Open Terminal по умолчанию слушает `127.0.0.1:8000`. Укажи VPN-адрес VPS разработки в `TERMINAL_BIND` через `sudoedit /etc/open-terminal/agent-vps.env` и выполни `sudo systemctl restart open-terminal`. Разреши доступ к порту 8000 с узла Strata через VPN. Из контейнера Open WebUI должен быть доступен адрес `http://VPN-АДРЕС:8000`.
+
+В Open WebUI открой **Settings → Admin → Integrations → Open Terminal**. Добавь этот адрес и выбери **Bearer**. Ключ находится на VPS разработки в `/etc/open-terminal/agent-vps.key`. Служба сохраняет ключ при повторной установке. Доступ с этим ключом позволяет выполнять команды от имени `agent`. Для проверки выбери терминал в чате и выполни `pwd`. [Подключение Open Terminal](https://docs.openwebui.com/features/open-terminal/setup/connecting/)
+
+### Синхронизация Notion
+
+На узле Strata укажи источник `notion:<ID корневой страницы Strata>` и `kb-id` базы Strata в рабочем `oikb.yaml`. Для доступа нужны `NOTION_TOKEN` интеграции с правом чтения Strata и `OPEN_WEBUI_API_KEY` из действующего Open WebUI. Перед применением запусти пробную синхронизацию из каталога Strata.
 
 ```bash
-ssh -N -L 3000:127.0.0.1:3000 ubuntu@agent.example.com
+docker compose run --rm --no-deps -w /app \
+  -v "$PWD/oikb.yaml:/app/.oikb.yaml:ro" oikb sync --dry-run
 ```
 
-1. Открой `http://localhost:3000` и создай первую учётную запись администратора. Для чата подключи провайдера моделей в Admin Panel → Settings → Connections.
-2. Создай отдельную базу в Workspace → Knowledge и скопируй её ID из URL. Выпусти API-ключ в настройках аккаунта и впиши его в `OPEN_WEBUI_API_KEY` через `sudoedit /opt/agent-vps/oikb.env`.
-3. Открой `sudoedit /opt/agent-vps/oikb.yaml`. Укажи ID базы в `kb-id` и путь к документации в `source`. Например, каталог сервера `/srv/projects/REPO/docs` доступен OIKB как `/projects/REPO/docs`. OIKB обновляет эту базу по источнику и удаляет из неё устаревшие файлы.
-4. Запусти `sudo bash setup-agent-vps.sh --start-oikb`. Это проверит доступ к Open WebUI и базе перед запуском. После правок `oikb.yaml` выполни ту же команду, чтобы применить изменения.
-
-Для проверки состояния и логов выполни команды на VPS.
-
-```bash
-sudo docker compose --project-directory /opt/agent-vps --profile oikb ps
-sudo docker compose --project-directory /opt/agent-vps --profile oikb logs --tail=100
-```
+После проверки запусти контейнер OIKB с новой конфигурацией. [Инструкция Strata](https://github.com/vitalydze/strata#6-синхронизация-notion-через-oikb)
