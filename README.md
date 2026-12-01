@@ -102,3 +102,49 @@ sudo -u work -H sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys
 - Пользователь Claude не может войти по SSH и не имеет sudo.
 - Вход в GitHub по коду: права `repo`, `read:org`, `gist`, `project`, `workflow`, `read:packages`, без удаления репозиториев. Отозвать: github.com/settings/applications → GitHub CLI (отзывается сразу на всех устройствах).
 - Подписи Claude в коммитах и запросах на слияние отключены.
+
+## Установка agent.vps
+
+`setup-agent-vps.sh` готовит Ubuntu 22.04, 24.04 или 26.04 для разработки с Claude Code. Нужен SSH-доступ с sudo. Скрипт ставит Git, GitHub CLI, tmux, JDK 21, Maven и Docker Compose, создаёт пользователя `agent` с каталогом `/srv/projects` и запускает Open WebUI. Повторный запуск сохраняет данные и настройки в `/opt/agent-vps` и Docker-томах.
+
+Запусти установщик из каталога репозитория.
+
+```bash
+sudo bash setup-agent-vps.sh
+```
+
+Для разработки войди под `agent`, авторизуйся в GitHub и Claude Code и скачай нужный репозиторий.
+
+```bash
+sudo -iu agent
+gh auth login --git-protocol https --web
+gh auth setup-git
+git config --global user.name "$(gh api user --jq '.name // .login')"
+git config --global user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
+gh repo clone OWNER/REPO /srv/projects/REPO
+claude auth login
+cd /srv/projects/REPO
+claude
+```
+
+Чтобы подключаться к этому проекту из приложения Claude, запусти `claude remote-control` в tmux.
+
+### Open WebUI и OIKB
+
+Открой туннель с рабочего компьютера, подставив свой SSH-логин и адрес VPS.
+
+```bash
+ssh -N -L 3000:127.0.0.1:3000 ubuntu@agent.example.com
+```
+
+1. Открой `http://localhost:3000` и создай первую учётную запись администратора. Для чата подключи провайдера моделей в Admin Panel → Settings → Connections.
+2. Создай отдельную базу в Workspace → Knowledge и скопируй её ID из URL. Выпусти API-ключ в настройках аккаунта и впиши его в `OPEN_WEBUI_API_KEY` через `sudoedit /opt/agent-vps/oikb.env`.
+3. Открой `sudoedit /opt/agent-vps/oikb.yaml`. Укажи ID базы в `kb-id` и путь к документации в `source`. Например, каталог сервера `/srv/projects/REPO/docs` доступен OIKB как `/projects/REPO/docs`. OIKB обновляет эту базу по источнику и удаляет из неё устаревшие файлы.
+4. Запусти `sudo bash setup-agent-vps.sh --start-oikb`. Это проверит доступ к Open WebUI и базе перед запуском. После правок `oikb.yaml` выполни ту же команду, чтобы применить изменения.
+
+Для проверки состояния и логов выполни команды на VPS.
+
+```bash
+sudo docker compose --project-directory /opt/agent-vps --profile oikb ps
+sudo docker compose --project-directory /opt/agent-vps --profile oikb logs --tail=100
+```
