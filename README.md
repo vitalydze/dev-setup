@@ -131,9 +131,23 @@ gh repo clone OWNER/REPO /srv/projects/REPO
 
 Open WebUI и OIKB разворачиваются на `in.gate.vps`. Для переноса используй конфигурацию Strata, сохрани рабочий `.env` и данные тома `strata_webui-data`. Настрой домен HTTPS и прокси на принимающем узле. Существующий Compose ссылается на сеть `selvie` и маршрутизацию прежнего хоста. [Репозиторий Strata](https://github.com/vitalydze/strata)
 
-Для приватного соединения между узлами используй VPN. Open Terminal по умолчанию слушает `127.0.0.1:8000`. Укажи VPN-адрес VPS разработки в `TERMINAL_BIND` через `sudoedit /etc/open-terminal/agent-vps.env` и выполни `sudo systemctl restart open-terminal`. Разреши доступ к порту 8000 с узла Strata через VPN. Из контейнера Open WebUI должен быть доступен адрес `http://VPN-АДРЕС:8000`.
+Укажи публичный IP VPS разработки в DNS-имени для терминала. На этом VPS настрой HTTPS-прокси на порту 443 с перенаправлением на `127.0.0.1:8000`. Сам Open Terminal слушает localhost. На прокси разреши запросы только с публичного исходящего IP узла Strata.
 
-В Open WebUI открой **Settings → Admin → Integrations → Open Terminal**. Добавь этот адрес и выбери **Bearer**. Ключ находится на VPS разработки в `/etc/open-terminal/agent-vps.key`. Служба сохраняет ключ при повторной установке. Доступ с этим ключом позволяет выполнять команды от имени `agent`. Для проверки выбери терминал в чате и выполни `pwd`. [Подключение Open Terminal](https://docs.openwebui.com/features/open-terminal/setup/connecting/)
+Для Caddy подставь своё DNS-имя и исходящий IP Strata в этот блок. `remote_ip` проверяет IP непосредственного клиента, поэтому DNS должен вести прямо на VPS разработки.
+
+```caddyfile
+terminal.example.com {
+    @strata remote_ip 203.0.113.10/32
+    handle @strata {
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle {
+        respond 403
+    }
+}
+```
+
+Проверь, что из контейнера Open WebUI открывается `https://terminal.example.com/health`. В Open WebUI открой **Settings → Admin → Integrations → Open Terminal**, укажи `https://terminal.example.com` и выбери **Bearer**. Ключ находится на VPS разработки в `/etc/open-terminal/agent-vps.key`. Служба сохраняет ключ при повторной установке. Доступ с этим ключом позволяет выполнять команды от имени `agent`. Для проверки выбери терминал в чате и выполни `pwd`. [Подключение Open Terminal](https://docs.openwebui.com/features/open-terminal/setup/connecting/)
 
 ### Синхронизация Notion
 
