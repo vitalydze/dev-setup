@@ -10,23 +10,78 @@ usage='sudo bash setup-agent-vps.sh [--with-node-plugin]'
 die() { echo "$*" >&2; exit 1; }
 
 as_agent() {
-    runuser -u agent -- env -i HOME="$agent_home" USER=agent LOGNAME=agent \
+    local -a runuser_options=()
+    if [[ $1 == --pty ]]; then
+        runuser_options=(--pty)
+        shift
+    fi
+    runuser -u agent "${runuser_options[@]}" -- env -i HOME="$agent_home" USER=agent LOGNAME=agent \
         PATH="$agent_home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@" 9>&-
 }
 
-# Одна реализация SSH-политики для двух VPS. Отдельно скачанный bootstrap
-# использует ту же проверенную копию. main из live-скрипта не вызывается.
-setup_ssh() (
-    local live="$tmp_dir/setup-live-vps.sh"
-    local checksum=e9b2d9a1b9faccbd2edd00652c0d731ddfa90a692524278392fb0045b1f3bc75
-    if ! cp -- "$script_dir/setup-live-vps.sh" "$live" 2>/dev/null ||
-        ! echo "$checksum  $live" | sha256sum --check --status; then
-        curl -fsSL 'https://raw.githubusercontent.com/vitalydze/dev-setup/fd1c9e8c7da6bed740647439149c16b62ca2b7c5/setup-live-vps.sh' -o "$live"
-        echo "$checksum  $live" | sha256sum --check --status
+setup_ssh_password_lockout() (
+    local pam_dir=/etc/pam.d
+    local auth_profile=setup-live-vps-sshd-auth
+    local options='silent deny=3 fail_interval=300 unlock_time=600 even_deny_root root_unlock_time=600 dir=/run/setup-live-vps-ssh-faillock'
+    local tmp_dir
+
+    if ! /usr/sbin/sshd -T | awk '
+        $1 == "usepam" { enabled = ($2 == "yes") }
+        $1 == "pamservicename" && $2 != "sshd" { custom_service = 1 }
+        END { exit !(enabled && !custom_service) }
+    '; then
+        echo 'Для ограничения паролей нужен UsePAM yes со стандартным PAM-сервисом sshd.' >&2
+        exit 1
     fi
-    # shellcheck disable=SC1090
-    source "$live"
-    setup_ssh_password_lockout
+
+    tmp_dir=$(mktemp -d "$pam_dir/.setup-live-vps.XXXXXX")
+    trap 'rm -rf -- "$tmp_dir"' EXIT
+
+    # Сохраняем обычные модули проверки пароля и их переходы в отдельном профиле SSH.
+    if ! awk -v opts="$options" '
+        BEGIN { print "auth requisite pam_faillock.so preauth " opts }
+        /^[[:space:]]*(#|$)/ { next }
+        $1 == "auth" && $2 == "requisite" && $3 == "pam_deny.so" {
+            deny++
+            print "auth [default=die] pam_faillock.so authfail " opts
+            print "auth required pam_faillock.so authsucc " opts
+            next
+        }
+        $1 != "auth" || $2 ~ /^(include|substack|sufficient)$/ || /=(done|die|reset)([[:space:]]|\])/ || /pam_faillock[.]so/ {
+            unsupported = 1
+        }
+        { print }
+        END { exit !(deny == 1 && !unsupported) }
+    ' "$pam_dir/common-auth" > "$tmp_dir/$auth_profile"; then
+        echo 'Нестандартный стек common-auth. Настройки PAM для SSH не изменены.' >&2
+        exit 1
+    fi
+
+    # OpenSSH проверяет ключи отдельно. Правило затрагивает только секцию PAM auth.
+    if ! awk -v profile="$auth_profile" '
+        ($1 == "@include" && $2 == "common-auth") ||
+        ($1 == "auth" && $2 == "include" && $3 == profile) {
+            matches++
+            print "auth include " profile
+            next
+        }
+        $1 == "auth" || $1 == "-auth" { unsupported = 1 }
+        { print }
+        END { exit !(matches == 1 && !unsupported) }
+    ' "$pam_dir/sshd" > "$tmp_dir/sshd"; then
+        echo 'Нестандартный стек sshd. Настройки PAM для SSH не изменены.' >&2
+        exit 1
+    fi
+
+    chmod 0644 "$tmp_dir/$auth_profile"
+    chmod --reference="$pam_dir/sshd" "$tmp_dir/sshd"
+    chown --reference="$pam_dir/sshd" "$tmp_dir/sshd"
+    if ! cmp -s "$tmp_dir/$auth_profile" "$pam_dir/$auth_profile"; then
+        mv -fT -- "$tmp_dir/$auth_profile" "$pam_dir/$auth_profile"
+    fi
+    if ! cmp -s "$tmp_dir/sshd" "$pam_dir/sshd"; then
+        mv -fT -- "$tmp_dir/sshd" "$pam_dir/sshd"
+    fi
 )
 
 main() {
@@ -40,18 +95,15 @@ main() {
     # shellcheck disable=SC1091
     source /etc/os-release
     [[ $ID == ubuntu && $VERSION_ID =~ ^(22|24|26)\.04$ ]] || die 'Требуется Ubuntu LTS 22.04, 24.04 или 26.04.'
-    script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
     cd /
     exec 9>/run/setup-agent-vps.lock
     flock 9
-    tmp_dir=$(mktemp -d)
-    trap 'rm -rf -- "$tmp_dir"' EXIT
 
     export DEBIAN_FRONTEND=noninteractive
     local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
     "${apt[@]}" update
-    "${apt[@]}" install -y --no-install-recommends ca-certificates curl git libatomic1 openssh-server libpam-modules
-    setup_ssh
+    "${apt[@]}" install -y --no-install-recommends ca-certificates curl git gh libatomic1 openssh-server libpam-modules
+    setup_ssh_password_lockout
 
     id agent >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash agent
     [[ $(id -u agent) != 0 ]] || die 'Пользователь agent должен быть непривилегированным.'
@@ -64,8 +116,8 @@ main() {
         die "Проверь права agent на $projects."
 
     if ! as_agent hermes config --help >/dev/null 2>&1; then
-        curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$hermes_ref/scripts/install.sh" -o "$tmp_dir/install.sh"
-        as_agent bash -s -- --commit "$hermes_ref" --non-interactive --skip-browser --skip-computer-use <"$tmp_dir/install.sh"
+        curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$hermes_ref/scripts/install.sh" |
+            as_agent bash -s -- --commit "$hermes_ref" --non-interactive --skip-browser --skip-computer-use
     fi
     if ! as_agent hermes config get mcp_servers.notion >/dev/null; then
         as_agent hermes config set mcp_servers.notion '{"url":"https://mcp.notion.com/mcp","auth":"oauth"}'
@@ -79,17 +131,33 @@ main() {
         as_agent hermes node --help >/dev/null
     fi
 
+    if [[ -t 0 ]]; then
+        if ! as_agent gh auth status --hostname github.com >/dev/null 2>&1; then
+            as_agent --pty gh auth login --hostname github.com --git-protocol https --web
+        fi
+        as_agent gh auth setup-git --hostname github.com
+
+        case "$(as_agent hermes config get model.provider 2>/dev/null || true)" in
+            ''|auto)
+                echo 'В Hermes выбери OpenRouter, введи API-ключ и выбери модель.'
+                as_agent --pty hermes model
+                ;;
+        esac
+    else
+        echo 'Для входа в GitHub и выбора модели запусти скрипт повторно из интерактивного SSH-сеанса.'
+    fi
+
     cat <<'EOF'
-Дальше под пользователем agent (sudo -iu agent):
-  hermes model               — выбери OpenRouter и модель
-  hermes mcp login notion    — авторизуй Notion, проверь: hermes mcp test notion
-  git clone git@github.com:vitalydze/selvie.git /srv/projects/selvie  — с доступом к приватному Git
-  cd /srv/projects/selvie && hermes  — TUI, локальный терминал и инструкции проекта
-Каталоги скиллов из Git подключаются через skills.external_dirs, мессенджеры — hermes gateway setup.
+Под пользователем agent (sudo -iu agent):
+  hermes mcp login notion
+  gh repo clone vitalydze/selvie /srv/projects/selvie
+  cd /srv/projects/selvie && hermes
+
+Скиллы из Git подключаются через skills.external_dirs, мессенджеры — hermes gateway setup.
 Перенос профиля: hermes backup -o agent.zip на старом VPS, hermes import agent.zip на новом.
-Для удалённого исполнения: --with-node-plugin на VPS, hermes node pair --name <узел>.
-Через TLS-прокси опубликуй только /ws/nodes на 127.0.0.1:7000. На исполнительной машине
-настрой права Hermes Node и выполни hermes-node pair --server wss://<домен> --token <токен> --name <узел>.
+Для удалённого исполнения установи плагин флагом --with-node-plugin.
+На VPS выполни hermes node pair --name <узел> и опубликуй /ws/nodes через TLS-прокси на 127.0.0.1:7000.
+На исполнительной машине настрой права Hermes Node и используй hermes-node pair с адресом WSS и токеном узла.
 EOF
 }
 
