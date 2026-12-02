@@ -103,52 +103,46 @@ sudo -u work -H sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys
 - Вход в GitHub по коду: права `repo`, `read:org`, `gist`, `project`, `workflow`, `read:packages`, без удаления репозиториев. Отозвать: github.com/settings/applications → GitHub CLI (отзывается сразу на всех устройствах).
 - Подписи Claude в коммитах и запросах на слияние отключены.
 
+## Управляющий VPS для Hermes Agent
 
-## Установка VPS для агентской разработки
-
-На новом VPS разработки установщик запускает Open Terminal как системную службу под пользователем `agent`. Рабочие копии лежат в `/srv/projects`. Для VPS с 1 vCPU и 2 ГиБ RAM оставляй короткие проверки локально, а основные сборки и тесты запускай в GitHub Actions для рабочей ветки или PR.
-
-Для Ubuntu 22.04, 24.04 или 26.04 выполни из каталога репозитория.
+На Ubuntu 22.04, 24.04 или 26.04 запусти из рабочей копии этой ветки:
 
 ```bash
 sudo bash setup-agent-vps.sh
+sudo -iu agent
+hermes model             # выбери OpenRouter, укажи ключ и модель
+hermes mcp login notion  # подтверди доступ в браузере
+hermes mcp test notion
+hermes doctor
 ```
 
-Авторизуйся в GitHub под пользователем службы и скачай рабочую копию.
+Bootstrap создаёт пользователя `agent` и каталог `/srv/projects`, проверяет права существующего каталога и устанавливает Hermes без Chromium и драйвера управления рабочим столом. Python, uv и Node.js устанавливает сам Hermes. OpenRouter доступен через встроенный провайдер, Notion — через официальный удалённый MCP с OAuth. При входе по SSH Hermes предложит вставить конечный URL из браузера обратно в терминал.
+
+Для работы с Selvie восстанови доступ к приватному Git-репозиторию под пользователем `agent`. На новом VPS:
 
 ```bash
-sudo -iu agent
-gh auth login --git-protocol https --web --scopes read:packages
-gh auth setup-git
-git config --global user.name "$(gh api user --jq '.name // .login')"
-git config --global user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
-gh repo clone vitalydze/selvie /srv/projects/selvie
+git clone git@github.com:vitalydze/selvie.git /srv/projects/selvie
+cd /srv/projects/selvie
+hermes
 ```
 
-Из чата Open WebUI выбери терминал VPS, открой папку проекта и веди работу в отдельной ветке с PR.
+Hermes читает проектный `AGENTS.md` из рабочей копии. Каталоги с версионируемыми скиллами можно подключить через `skills.external_dirs` в профиле. Локальные команды выполняет штатный терминал Hermes от имени `agent`. Для мессенджеров используется `hermes gateway setup`.
 
-### Подключение из Strata
+### Удалённое исполнение через Hermes Node
 
-Open WebUI и OIKB разворачиваются на `in.gate.vps`. Для новой установки используй [инструкцию восстановления Strata](https://github.com/vitalydze/strata/pull/1). Она восстанавливает профиль Selvie dev с кешированием, пользовательские настройки, доступ к терминалу и две коллекции Notion. Для переноса истории чатов потребуется отдельная резервная копия тома `strata_webui-data` и прежний `WEBUI_SECRET_KEY`.
+Подключай сторонний плагин, когда потребуется удалённый исполнитель. На управляющем VPS под пользователем `agent`:
 
-Укажи публичный IP VPS разработки в DNS-имени для терминала. На этом VPS настрой HTTPS-прокси на порту 443 с перенаправлением на `127.0.0.1:8000`. Сам Open Terminal слушает localhost. На прокси разреши запросы только с публичного исходящего IP узла Strata.
-
-Для Caddy подставь своё DNS-имя и исходящий IP Strata в этот блок. `remote_ip` проверяет IP непосредственного клиента, поэтому DNS должен вести прямо на VPS разработки.
-
-```caddyfile
-terminal.example.com {
-    @strata remote_ip 203.0.113.10/32
-    handle @strata {
-        reverse_proxy 127.0.0.1:8000
-    }
-    handle {
-        respond 403
-    }
-}
+```bash
+hermes plugins install blaspat/hermes-node-plugin --ref 2ab8f93d34196297e0d772f7f6935832b886f887 --enable
+hermes node pair --name work-laptop
 ```
 
-При восстановлении Strata введи HTTPS-адрес этого терминала и его Bearer-ключ из `/etc/open-terminal/agent-vps.key`. Служба сохраняет ключ при повторной установке. Если переносишь существующий том, в **Settings → Admin → Integrations → Open Terminal** обнови URL и ключ у существующей записи Selvie dev, сохранив её ID. Проверь в чате профиля Selvie dev команду `git -C /srv/projects/selvie rev-parse --show-toplevel`.
+На VPS оставь плагин на `127.0.0.1:7000`. Через существующий HTTPS-прокси опубликуй только WebSocket-маршрут `/ws/nodes` с TLS. HTTP API управления должен оставаться локальным. Во время работы узла держи активной сессию Hermes с плагином.
 
-### Синхронизация Notion
+На исполнительной машине установи [Hermes Node](https://github.com/blaspat/hermes-node) под отдельной учётной записью с нужными правами. Готовому бинарнику Go не нужен. Для сопряжения используй `hermes-node pair --server wss://<домен> --token <токен> --name work-laptop`. Перед запуском `hermes-node run` настрой разрешённые пути и проверь политику команд: ограничение путей для чтения и записи файлов само по себе не ограничивает shell-команды. Проверь подключение на VPS через `hermes node list`.
 
-На `in.gate.vps` установщик Strata создаёт коллекции «КБС» и «Strata», запускает OIKB и сверяет загруженные документы с Notion. Расписание и идентификаторы источников хранятся в `oikb.yaml` репозитория Strata. [Конфигурация и инструкция](https://github.com/vitalydze/strata/pull/1)
+### Восстановление и переход со старой схемы
+
+Под пользователем `agent` выполни `hermes backup -o hermes-backup.zip` и сохрани архив вне VPS с закрытым доступом: он содержит учётные данные. После переустановки ОС запусти bootstrap из Git, затем под тем же пользователем выполни `hermes import /путь/hermes-backup.zip`. Рабочую копию Selvie и SSH-доступ к Git восстанови отдельно. Для узлов также восстанови DNS и TLS-прокси, затем проверь `hermes mcp test notion` и `hermes node list`. Без архива потребуется повторная авторизация и сопряжение.
+
+Если VPS уже обслуживает старый Open WebUI, переключи его клиентов до отключения прежней службы командой `sudo systemctl disable --now open-terminal.service`. Bootstrap не удаляет данные старой установки или тома Strata на других машинах.

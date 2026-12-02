@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Настройка VPS разработки для подключения к Open WebUI через Open Terminal.
+# Управляющий VPS Hermes Agent (Ubuntu).
 set -euo pipefail
 
 agent_user=agent
 projects_dir=/srv/projects
-config_dir=/etc/open-terminal
-service=open-terminal.service
-open_terminal_version=0.18.9
+# Hermes Agent v0.23.6. Обновления работающей установки — через hermes update.
+hermes_ref=a6d60eda2aa6d0bf59189a79647ca8e35600a141
 
 die() {
     printf '%s\n' "$*" >&2
@@ -17,26 +16,14 @@ install_packages() {
     local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
     "${apt[@]}" update
     "${apt[@]}" install -y --no-install-recommends \
-        ca-certificates curl git jq openssh-client openssl ripgrep
-    if ! gh auth setup-git --help >/dev/null 2>&1; then
-        if [[ ! -f /etc/apt/sources.list.d/github-cli.list ]]; then
-            install -d -m 0755 /etc/apt/keyrings
-            curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-                -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
-            chmod 0644 /etc/apt/keyrings/githubcli-archive-keyring.gpg
-            printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
-                "$(dpkg --print-architecture)" >/etc/apt/sources.list.d/github-cli.list
-            "${apt[@]}" update
-        fi
-        "${apt[@]}" install -y gh
-    fi
+        ca-certificates curl git libatomic1 openssh-client
 }
 
 setup_agent() {
     if ! id "$agent_user" >/dev/null 2>&1; then
         useradd --create-home --user-group --shell /bin/bash "$agent_user"
     fi
-    [[ $(id -u "$agent_user") != 0 ]] || die 'Open Terminal требует непривилегированного пользователя.'
+    [[ $(id -u "$agent_user") != 0 ]] || die 'Hermes требует непривилегированного пользователя.'
     if [[ ! -e $projects_dir ]]; then
         install -d -m 0750 -o "$agent_user" -g "$(id -gn "$agent_user")" "$projects_dir"
     fi
@@ -46,81 +33,32 @@ setup_agent() {
     fi
 
     agent_home=$(getent passwd "$agent_user" | cut -d: -f6)
-    local uv=$agent_home/.local/bin/uv
-    if ! runuser -u "$agent_user" -- test -x "$uv"; then
-        # shellcheck disable=SC2016
-        runuser -u "$agent_user" -- bash -c '
-            set -eo pipefail
-            cd "$HOME"
-            curl -fsSL https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
-        ' 9>&-
-    fi
-    runuser -u "$agent_user" -- "$uv" tool install --managed-python --python 3.12 \
-        "open-terminal==$open_terminal_version" 9>&-
-    runuser -u "$agent_user" -- test -x "$agent_home/.local/bin/open-terminal"
 }
 
-# Сначала записываем файл рядом с назначением, затем заменяем его целиком.
-write_file() (
-    local path=$1 mode=$2 tmp
-    tmp=$(mktemp "$path.XXXXXX")
-    trap 'rm -f -- "$tmp"' EXIT
-    cat >"$tmp"
-    chmod "$mode" "$tmp"
-    mv -T -- "$tmp" "$path"
+as_agent() {
+    runuser -u "$agent_user" -- env -i HOME="$agent_home" USER="$agent_user" \
+        LOGNAME="$agent_user" PATH="$agent_home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@" 9>&-
+}
+
+setup_hermes() (
+    local installer
+    if ! as_agent hermes config --help >/dev/null 2>&1; then
+        installer=$(mktemp)
+        trap 'rm -f -- "$installer"' EXIT
+        curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$hermes_ref/scripts/install.sh" -o "$installer"
+        as_agent bash -s -- --commit "$hermes_ref" --non-interactive \
+            --skip-browser --skip-computer-use <"$installer"
+        as_agent hermes config --help >/dev/null
+    fi
+
+    if ! as_agent hermes config get mcp_servers.notion >/dev/null; then
+        as_agent hermes config set mcp_servers.notion '{"url":"https://mcp.notion.com/mcp","auth":"oauth"}'
+    fi
 )
-
-setup_terminal() {
-    install -d -m 0755 -o root -g root "$config_dir"
-    if [[ ! -e $config_dir/agent-vps.key ]]; then
-        openssl rand -hex 32 | write_file "$config_dir/agent-vps.key" 0600
-    fi
-    if [[ ! -e $config_dir/agent-vps.env ]]; then
-        printf 'TERMINAL_BIND=127.0.0.1\n' | write_file "$config_dir/agent-vps.env" 0644
-    fi
-    local unit=/etc/systemd/system/$service previous=""
-    if [[ -f $unit ]]; then previous=$(sha256sum "$unit"); fi
-    write_file "$unit" 0644 <<EOF
-[Unit]
-Description=Open Terminal for agent development
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=exec
-User=$agent_user
-WorkingDirectory=$projects_dir
-Environment="PATH=$agent_home/.local/bin:/usr/local/bin:/usr/bin:/bin"
-Environment=OPEN_TERMINAL_FILE_BROWSER_ROOT=$projects_dir
-Environment=OPEN_TERMINAL_ENABLE_BROWSER=false
-Environment=OPEN_TERMINAL_ENABLE_DESKTOP=false
-Environment=OPEN_TERMINAL_ENABLE_NOTEBOOKS=false
-Environment=OPEN_TERMINAL_ENABLE_SYSTEM_PROMPT=false
-EnvironmentFile=$config_dir/agent-vps.env
-LoadCredential=api-key:$config_dir/agent-vps.key
-Environment=OPEN_TERMINAL_API_KEY_FILE=%d/api-key
-NoNewPrivileges=yes
-ExecStart="$agent_home/.local/bin/open-terminal" run --isolated --host \${TERMINAL_BIND} --port 8000
-ExecStartPost=/usr/bin/curl --noproxy "*" --fail --silent --show-error --retry 10 --retry-connrefused --retry-max-time 30 --max-time 3 --output /dev/null http://\${TERMINAL_BIND}:8000/health
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    systemctl daemon-reload
-    systemctl enable "$service"
-    if [[ -n $previous && $previous != "$(sha256sum "$unit")" ]] && systemctl is-active --quiet "$service"; then
-        systemctl restart "$service"
-    else
-        systemctl start "$service"
-    fi
-    systemctl is-active --quiet "$service"
-}
 
 main() {
     if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then
-        printf '%s\n' 'sudo bash setup-agent-vps.sh  # Установить Open Terminal на VPS разработки'
+        printf '%s\n' 'sudo bash setup-agent-vps.sh  # Установить Hermes Agent на управляющий VPS'
         return
     fi
     (( $# == 0 )) || die 'Использование — sudo bash setup-agent-vps.sh'
@@ -136,11 +74,11 @@ main() {
 
     install_packages
     setup_agent
-    setup_terminal
+    setup_hermes
     cat <<EOF
-Open Terminal запущен под $agent_user. Рабочие копии лежат в $projects_dir.
-Подключение с Open WebUI на другом VPS описано в README.md.
-Ключ Bearer можно прочитать командой sudo cat $config_dir/agent-vps.key.
+Hermes установлен. Войди через sudo -iu $agent_user.
+Выбери OpenRouter и модель через hermes model, затем выполни hermes mcp login notion.
+Для работы с проектом запусти hermes из его каталога в $projects_dir.
 EOF
 }
 
