@@ -90,12 +90,97 @@ confirm() {
         [[ ${answer,,} =~ ^(y|yes|д|да)?$ ]]
 }
 
+setup_web_proxy() (
+    local domain=$1 config=/etc/caddy/Caddyfile marker='# setup-agent-vps: Hermes Webapp'
+    local candidate
+
+    apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends caddy
+    [[ -f $config ]] || die 'Не найден Caddyfile.'
+
+    if grep -Fq "$marker " "$config"; then
+        grep -Fxq "$marker $domain" "$config" ||
+            die 'В Caddy уже настроен другой домен Hermes.'
+        systemctl enable --now caddy
+        return
+    fi
+
+    candidate=$(mktemp /etc/caddy/.hermes-webapp.XXXXXX)
+    trap 'rm -f -- "$candidate" "$candidate.previous"' EXIT
+    cp -p -- "$config" "$candidate.previous"
+    cp -p -- "$config" "$candidate"
+    cat >> "$candidate" <<EOF
+
+$marker $domain
+$domain {
+    reverse_proxy 127.0.0.1:9120
+}
+EOF
+    caddy validate --config "$candidate" --adapter caddyfile
+    mv -T -- "$candidate" "$config"
+    if ! systemctl reload-or-restart caddy; then
+        mv -T -- "$candidate.previous" "$config"
+        die 'Caddy не применил конфигурацию. Предыдущий Caddyfile восстановлен.'
+    fi
+    systemctl enable caddy
+)
+
+setup_web_chat() {
+    local domain url previous dashboard_client uid runtime_dir
+    local -a gateway_env
+
+    echo 'Укажи домен, направленный на VPS. Для сертификата Caddy нужны доступные порты 80 и 443.'
+    while read -r -p 'Домен веб-чата (Enter — пропустить): ' domain && [[ -n $domain ]]; do
+        domain=${domain,,}
+        if [[ $domain =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$ ]]; then
+            break
+        fi
+        echo 'Введи полное доменное имя без https://, порта и пути.'
+    done
+    [[ -n ${domain:-} ]] || return 0
+    url="https://$domain"
+    previous=$(as_agent hermes config get webapp.public_url 2>/dev/null || true)
+    if [[ -n $previous && $previous != "$url" ]]; then
+        die 'В Hermes уже настроен другой адрес веб-чата.'
+    fi
+
+    dashboard_client=$(as_agent hermes config get HERMES_DASHBOARD_OAUTH_CLIENT_ID 2>/dev/null || true)
+    if [[ $previous != "$url" || -z $dashboard_client ]]; then
+        if ! as_agent hermes dashboard register --redirect-uri "$url/auth/callback"; then
+            echo 'Войди в Nous Portal для доступа к веб-чату.'
+            as_agent --pty hermes auth add nous
+            as_agent hermes dashboard register --redirect-uri "$url/auth/callback"
+        fi
+    fi
+
+    as_agent hermes config set webapp.host 127.0.0.1
+    as_agent hermes config set webapp.port 9120
+    as_agent hermes config set webapp.public_url "$url"
+    as_agent hermes config set webapp.enabled true
+    as_agent hermes webapp --build-only
+
+    uid=$(id -u agent)
+    runtime_dir="/run/user/$uid"
+    gateway_env=(env "XDG_RUNTIME_DIR=$runtime_dir" "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime_dir/bus")
+    loginctl enable-linger agent
+    systemctl start "user@$uid.service"
+    as_agent "${gateway_env[@]}" hermes gateway install --if-missing --start-on-login --no-start-now
+    as_agent "${gateway_env[@]}" hermes gateway restart
+
+    setup_web_proxy "$domain"
+    if curl --noproxy '*' --resolve "$domain:443:127.0.0.1" --fail --silent \
+        --output /dev/null --max-time 5 --retry 4 --retry-all-errors --retry-max-time 20 "$url/"; then
+        printf 'Веб-чат открыт. Войди через Nous Portal: %s\n' "$url"
+    else
+        printf 'Адрес веб-чата: %s\nHTTPS пока не отвечает. Проверь DNS и доступность портов 80 и 443.\n' "$url"
+    fi
+}
+
 setup_wizard() {
     local repo_list repo project_dir work_dir=$projects
     local -a repos
     local PS3='Номер репозитория: '
 
-    printf '\n[1/4] GitHub\n'
+    printf '\n[1/5] GitHub\n'
     if ! as_agent gh auth status --hostname github.com >/dev/null 2>&1; then
         until as_agent --pty gh auth login --hostname github.com --git-protocol https --web; do
             confirm 'Повторить вход в GitHub?' || die 'Вход в GitHub не завершён.'
@@ -103,7 +188,7 @@ setup_wizard() {
     fi
     as_agent gh auth setup-git --hostname github.com
 
-    printf '\n[2/4] Модель Hermes\n'
+    printf '\n[2/5] Модель Hermes\n'
     case "$(as_agent hermes config get model.provider 2>/dev/null || true)" in
         ''|auto)
             echo 'Выбери OpenRouter, введи API-ключ в мастере Hermes и выбери модель.'
@@ -111,7 +196,7 @@ setup_wizard() {
             ;;
     esac
 
-    printf '\n[3/4] Notion\n'
+    printf '\n[3/5] Notion\n'
     if ! as_agent hermes mcp test notion </dev/null >/dev/null 2>&1; then
         echo 'Открой ссылку Hermes в браузере и подтверди доступ.'
         echo 'Если браузер не откроет страницу localhost, скопируй её адрес в запрос Hermes.'
@@ -121,7 +206,7 @@ setup_wizard() {
         done
     fi
 
-    printf '\n[4/4] Рабочий репозиторий\n'
+    printf '\n[4/5] Рабочий репозиторий\n'
     if repo_list=$(as_agent gh api --hostname github.com --paginate \
         'user/repos?per_page=100&sort=updated' --jq '.[].full_name') && [[ -n $repo_list ]]; then
         mapfile -t repos <<< "$repo_list"
@@ -143,8 +228,11 @@ setup_wizard() {
         echo 'Список репозиториев недоступен или пуст. Клонирование пропущено.'
     fi
 
+    printf '\n[5/5] Веб-чат Hermes\n'
+    setup_web_chat
+
     echo 'Настройка завершена.'
-    if confirm "Открыть Hermes в $work_dir?"; then
+    if confirm "Открыть терминальный чат Hermes в $work_dir?"; then
         exec 9>&-
         # shellcheck disable=SC2016
         as_agent --pty sh -c 'cd -- "$1" && exec hermes' sh "$work_dir"
