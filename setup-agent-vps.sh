@@ -91,7 +91,9 @@ confirm() {
 }
 
 setup_wizard() {
-    local repo project_dir work_dir=$projects
+    local repo_list repo project_dir work_dir=$projects
+    local -a repos
+    local PS3='Номер репозитория: '
 
     printf '\n[1/4] GitHub\n'
     if ! as_agent gh auth status --hostname github.com >/dev/null 2>&1; then
@@ -120,20 +122,26 @@ setup_wizard() {
     fi
 
     printf '\n[4/4] Рабочий репозиторий\n'
-    while read -r -p 'Владелец/репозиторий (Enter — пропустить): ' repo && [[ -n $repo ]]; do
-        if [[ ! $repo =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+$ || $repo == */. || $repo == */.. ]]; then
-            echo 'Введи имя в формате владелец/репозиторий.'
-            continue
-        fi
+    if repo_list=$(as_agent gh api --hostname github.com --paginate \
+        'user/repos?per_page=100&sort=updated' --jq '.[].full_name') && [[ -n $repo_list ]]; then
+        mapfile -t repos <<< "$repo_list"
+        select repo in 'Пропустить клонирование' "${repos[@]}"; do
+            case "$repo" in
+                '') echo 'Выбери номер из списка.'; continue ;;
+                'Пропустить клонирование') break ;;
+            esac
 
-        project_dir="$projects/${repo,,}"
-        if as_agent test -e "$project_dir/.git" ||
-            as_agent --pty gh repo clone "$repo" "$project_dir"; then
-            work_dir=$project_dir
-            break
-        fi
-        echo 'Клонирование не удалось. Проверь имя и доступ к репозиторию.'
-    done
+            project_dir="$projects/${repo,,}"
+            if as_agent test -e "$project_dir/.git" ||
+                as_agent --pty gh repo clone "$repo" "$project_dir"; then
+                work_dir=$project_dir
+                break
+            fi
+            echo 'Клонирование не удалось. Выбери репозиторий снова или пропусти этот шаг.'
+        done
+    else
+        echo 'Список репозиториев недоступен или пуст. Клонирование пропущено.'
+    fi
 
     echo 'Настройка завершена.'
     if confirm "Открыть Hermes в $work_dir?"; then
