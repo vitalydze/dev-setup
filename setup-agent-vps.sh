@@ -147,7 +147,7 @@ setup_web_chat() {
     if [[ $previous != "$url" || -z $dashboard_client ]]; then
         if ! as_agent hermes dashboard register --redirect-uri "$url/auth/callback"; then
             echo 'Войди в Nous Portal для доступа к веб-чату.'
-            as_agent --pty hermes auth add nous
+            as_agent --pty hermes auth add nous --no-browser
             as_agent hermes dashboard register --redirect-uri "$url/auth/callback"
         fi
     fi
@@ -182,7 +182,9 @@ setup_wizard() {
 
     printf '\n[1/5] GitHub\n'
     if ! as_agent gh auth status --hostname github.com >/dev/null 2>&1; then
-        until as_agent --pty gh auth login --hostname github.com --git-protocol https --web; do
+        echo 'Открой https://github.com/login/device на своём компьютере и введи код из терминала.'
+        until as_agent env GH_BROWSER=/bin/true BROWSER=/bin/true \
+            gh auth login --hostname github.com --git-protocol https --web </dev/null; do
             confirm 'Повторить вход в GitHub?' || die 'Вход в GitHub не завершён.'
         done
     fi
@@ -196,9 +198,10 @@ setup_wizard() {
 
     printf '\n[3/5] Notion\n'
     if ! as_agent hermes mcp test notion </dev/null >/dev/null 2>&1; then
-        echo 'Открой ссылку Hermes в браузере и подтверди доступ.'
-        echo 'Если браузер не откроет страницу localhost, скопируй её адрес в запрос Hermes.'
-        until as_agent --pty hermes mcp login notion &&
+        echo 'Открой ссылку Hermes в браузере на своём компьютере и подтверди доступ.'
+        echo 'После редиректа localhost относится к твоему компьютеру. Ошибка подключения ожидаема.'
+        echo 'Скопируй полный адрес из адресной строки (с code и state) в запрос Hermes в этом терминале и нажми Enter.'
+        until as_agent --pty env SSH_TTY="$(tty)" hermes mcp login notion &&
             as_agent hermes mcp test notion </dev/null >/dev/null; do
             confirm 'Повторить вход в Notion?' || die 'Подключение Notion не завершено.'
         done
