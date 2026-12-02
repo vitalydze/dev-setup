@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Подготовка live.vps для деплоя Selvie через GitHub Actions.
+# Подготовка live.vps для деплоя через GitHub Actions.
 # Запуск на Ubuntu 22.04, 24.04 или 26.04: sudo bash setup-live-vps.sh
 set -euo pipefail
 
@@ -134,7 +134,7 @@ main() {
     runuser -u github -- test -w /srv/deploy
     setup_ssh_password_lockout
     cat <<EOF
-Готово. В vitalydze/selvie → Settings → Environments → prod укажите:
+Готово. В репозитории приложения → Settings → Environments → prod укажите:
   Variables: PROD_SSH_HOST — адрес live.vps, PROD_SSH_PORT — его SSH-порт, PROD_SSH_USER — github.
   Secret: PROD_SSH_KEY — весь вывод команды sudo cat $key_dir/deploy_key
 Затем запустите Actions → Deploy to production → Run workflow.

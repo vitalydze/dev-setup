@@ -84,6 +84,65 @@ setup_ssh_password_lockout() (
     fi
 )
 
+confirm() {
+    local answer
+    read -r -p "$1 [Y/n] " answer &&
+        [[ ${answer,,} =~ ^(y|yes|д|да)?$ ]]
+}
+
+setup_wizard() {
+    local repo project_dir work_dir=$projects
+
+    printf '\n[1/4] GitHub\n'
+    if ! as_agent gh auth status --hostname github.com >/dev/null 2>&1; then
+        until as_agent --pty gh auth login --hostname github.com --git-protocol https --web; do
+            confirm 'Повторить вход в GitHub?' || die 'Вход в GitHub не завершён.'
+        done
+    fi
+    as_agent gh auth setup-git --hostname github.com
+
+    printf '\n[2/4] Модель Hermes\n'
+    case "$(as_agent hermes config get model.provider 2>/dev/null || true)" in
+        ''|auto)
+            echo 'Выбери OpenRouter, введи API-ключ в мастере Hermes и выбери модель.'
+            as_agent --pty hermes model
+            ;;
+    esac
+
+    printf '\n[3/4] Notion\n'
+    if ! as_agent hermes mcp test notion </dev/null >/dev/null 2>&1; then
+        echo 'Открой ссылку Hermes в браузере и подтверди доступ.'
+        echo 'Если браузер не откроет страницу localhost, скопируй её адрес в запрос Hermes.'
+        until as_agent --pty hermes mcp login notion &&
+            as_agent hermes mcp test notion </dev/null >/dev/null; do
+            confirm 'Повторить вход в Notion?' || die 'Подключение Notion не завершено.'
+        done
+    fi
+
+    printf '\n[4/4] Рабочий репозиторий\n'
+    while read -r -p 'Владелец/репозиторий (Enter — пропустить): ' repo && [[ -n $repo ]]; do
+        if [[ ! $repo =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+$ || $repo == */. || $repo == */.. ]]; then
+            echo 'Введи имя в формате владелец/репозиторий.'
+            continue
+        fi
+
+        project_dir="$projects/${repo,,}"
+        if as_agent test -e "$project_dir/.git" ||
+            as_agent --pty gh repo clone "$repo" "$project_dir"; then
+            work_dir=$project_dir
+            break
+        fi
+        echo 'Клонирование не удалось. Проверь имя и доступ к репозиторию.'
+    done
+
+    echo 'Настройка завершена.'
+    if confirm "Открыть Hermes в $work_dir?"; then
+        exec 9>&-
+        # shellcheck disable=SC2016
+        as_agent --pty sh -c 'cd -- "$1" && exec hermes' sh "$work_dir"
+    fi
+}
+
 main() {
     local node=false
     case "${1:-}" in
@@ -132,33 +191,10 @@ main() {
     fi
 
     if [[ -t 0 ]]; then
-        if ! as_agent gh auth status --hostname github.com >/dev/null 2>&1; then
-            as_agent --pty gh auth login --hostname github.com --git-protocol https --web
-        fi
-        as_agent gh auth setup-git --hostname github.com
-
-        case "$(as_agent hermes config get model.provider 2>/dev/null || true)" in
-            ''|auto)
-                echo 'В Hermes выбери OpenRouter, введи API-ключ и выбери модель.'
-                as_agent --pty hermes model
-                ;;
-        esac
+        setup_wizard
     else
-        echo 'Для входа в GitHub и выбора модели запусти скрипт повторно из интерактивного SSH-сеанса.'
+        echo 'Установка завершена. Для мастера авторизации нужен запуск из SSH-терминала с TTY.'
     fi
-
-    cat <<'EOF'
-Под пользователем agent (sudo -iu agent):
-  hermes mcp login notion
-  gh repo clone vitalydze/selvie /srv/projects/selvie
-  cd /srv/projects/selvie && hermes
-
-Скиллы из Git подключаются через skills.external_dirs, мессенджеры — hermes gateway setup.
-Перенос профиля: hermes backup -o agent.zip на старом VPS, hermes import agent.zip на новом.
-Для удалённого исполнения установи плагин флагом --with-node-plugin.
-На VPS выполни hermes node pair --name <узел> и опубликуй /ws/nodes через TLS-прокси на 127.0.0.1:7000.
-На исполнительной машине настрой права Hermes Node и используй hermes-node pair с адресом WSS и токеном узла.
-EOF
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
