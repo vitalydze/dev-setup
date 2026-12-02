@@ -188,13 +188,11 @@ setup_wizard() {
     fi
     as_agent gh auth setup-git --hostname github.com
 
-    printf '\n[2/5] Модель Hermes\n'
-    case "$(as_agent hermes config get model.provider 2>/dev/null || true)" in
-        ''|auto)
-            echo 'Выбери OpenRouter, введи API-ключ в мастере Hermes и выбери модель.'
-            as_agent --pty hermes model
-            ;;
-    esac
+    printf '\n[2/5] OpenRouter\n'
+    if ! as_agent hermes auth status openrouter | grep -Fx 'openrouter: logged in' >/dev/null; then
+        echo 'Введи API-ключ OpenRouter.'
+        as_agent --pty hermes auth add openrouter --type api-key --label OpenRouter
+    fi
 
     printf '\n[3/5] Notion\n'
     if ! as_agent hermes mcp test notion </dev/null >/dev/null 2>&1; then
@@ -231,7 +229,7 @@ setup_wizard() {
     printf '\n[5/5] Веб-чат Hermes\n'
     setup_web_chat
 
-    echo 'Настройка завершена.'
+    echo 'Настройка завершена. Модель и уровень рассуждений можно выбрать в чате Hermes.'
     if confirm "Открыть терминальный чат Hermes в $work_dir?"; then
         exec 9>&-
         # shellcheck disable=SC2016
