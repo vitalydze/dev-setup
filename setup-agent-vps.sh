@@ -78,7 +78,9 @@ setup_terminal() {
     if [[ ! -e $config_dir/agent-vps.env ]]; then
         printf 'TERMINAL_BIND=127.0.0.1\n' | write_file "$config_dir/agent-vps.env" 0644
     fi
-    write_file "/etc/systemd/system/$service" 0644 <<EOF
+    local unit=/etc/systemd/system/$service previous=""
+    if [[ -f $unit ]]; then previous=$(sha256sum "$unit"); fi
+    write_file "$unit" 0644 <<EOF
 [Unit]
 Description=Open Terminal for agent development
 Wants=network-online.target
@@ -107,7 +109,12 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
-    systemctl enable --now "$service"
+    systemctl enable "$service"
+    if [[ -n $previous && $previous != "$(sha256sum "$unit")" ]] && systemctl is-active --quiet "$service"; then
+        systemctl restart "$service"
+    else
+        systemctl start "$service"
+    fi
     systemctl is-active --quiet "$service"
 }
 

@@ -122,14 +122,14 @@ gh auth login --git-protocol https --web --scopes read:packages
 gh auth setup-git
 git config --global user.name "$(gh api user --jq '.name // .login')"
 git config --global user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
-gh repo clone OWNER/REPO /srv/projects/REPO
+gh repo clone vitalydze/selvie /srv/projects/selvie
 ```
 
 Из чата Open WebUI выбери терминал VPS, открой папку проекта и веди работу в отдельной ветке с PR.
 
 ### Подключение из Strata
 
-Open WebUI и OIKB разворачиваются на `in.gate.vps`. Для переноса используй конфигурацию Strata, сохрани рабочий `.env` и данные тома `strata_webui-data`. Настрой домен HTTPS и прокси на принимающем узле. Существующий Compose ссылается на сеть `selvie` и маршрутизацию прежнего хоста. [Репозиторий Strata](https://github.com/vitalydze/strata)
+Open WebUI и OIKB разворачиваются на `in.gate.vps`. Для новой установки используй [инструкцию восстановления Strata](https://github.com/vitalydze/strata/pull/1). Она восстанавливает профиль Selvie dev с кешированием, пользовательские настройки, доступ к терминалу и две коллекции Notion. Для переноса истории чатов потребуется отдельная резервная копия тома `strata_webui-data` и прежний `WEBUI_SECRET_KEY`.
 
 Укажи публичный IP VPS разработки в DNS-имени для терминала. На этом VPS настрой HTTPS-прокси на порту 443 с перенаправлением на `127.0.0.1:8000`. Сам Open Terminal слушает localhost. На прокси разреши запросы только с публичного исходящего IP узла Strata.
 
@@ -147,15 +147,8 @@ terminal.example.com {
 }
 ```
 
-Проверь, что из контейнера Open WebUI открывается `https://terminal.example.com/health`. В Open WebUI открой **Settings → Admin → Integrations → Open Terminal**, укажи `https://terminal.example.com` и выбери **Bearer**. Ключ находится на VPS разработки в `/etc/open-terminal/agent-vps.key`. Служба сохраняет ключ при повторной установке. Доступ с этим ключом позволяет выполнять команды от имени `agent`. Для проверки выбери терминал в чате и выполни `pwd`. [Подключение Open Terminal](https://docs.openwebui.com/features/open-terminal/setup/connecting/)
+При восстановлении Strata введи HTTPS-адрес этого терминала и его Bearer-ключ из `/etc/open-terminal/agent-vps.key`. Служба сохраняет ключ при повторной установке. Если переносишь существующий том, в **Settings → Admin → Integrations → Open Terminal** обнови URL и ключ у существующей записи Selvie dev, сохранив её ID. Проверь в чате профиля Selvie dev команду `git -C /srv/projects/selvie rev-parse --show-toplevel`.
 
 ### Синхронизация Notion
 
-На узле Strata укажи источник `notion:<ID корневой страницы Strata>` и `kb-id` базы Strata в рабочем `oikb.yaml`. Для доступа нужны `NOTION_TOKEN` интеграции с правом чтения Strata и `OPEN_WEBUI_API_KEY` из действующего Open WebUI. Перед применением запусти пробную синхронизацию из каталога Strata.
-
-```bash
-docker compose run --rm --no-deps -w /app \
-  -v "$PWD/oikb.yaml:/app/.oikb.yaml:ro" oikb sync --dry-run
-```
-
-После проверки запусти контейнер OIKB с новой конфигурацией. [Инструкция Strata](https://github.com/vitalydze/strata#6-синхронизация-notion-через-oikb)
+На `in.gate.vps` установщик Strata создаёт коллекции «КБС» и «Strata», запускает OIKB и сверяет загруженные документы с Notion. Расписание и идентификаторы источников хранятся в `oikb.yaml` репозитория Strata. [Конфигурация и инструкция](https://github.com/vitalydze/strata/pull/1)
