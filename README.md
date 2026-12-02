@@ -1,17 +1,22 @@
 # dev-setup
 
 
-## Установка
-
-Зайди на сервер по SSH (в Termius — тап по хосту) и выполни по очереди:
+## Настройка продакшн сервера
 
 ```
-curl -fsSLo dev-setup.sh https://raw.githubusercontent.com/vitalydze/dev-setup/main/dev-setup.sh
+curl -fsSLo setup-live-vps.sh https://raw.githubusercontent.com/vitalydze/dev-setup/main/setup-live-vps.sh 
 ```
 
 ```
-sudo bash dev-setup.sh
+sudo bash setup-live-vps.sh
 ```
 
-- `/srv/projects` — проекты
-- `/srv/deploy` — проекты, выложенные GitHub Actions
+## Настройка агентского сервера
+
+```
+curl -fsSLo setup-agent-vps.sh https://raw.githubusercontent.com/vitalydze/dev-setup/main/setup-agent-vps.sh 
+```
+
+```
+sudo bash setup-agent-vps.sh
+```
