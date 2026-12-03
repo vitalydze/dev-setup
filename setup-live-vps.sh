@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Подготовка live.vps для деплоя через GitHub Actions.
-# Запуск на Ubuntu 22.04, 24.04 или 26.04: sudo bash setup-live-vps.sh
+# Подготовка live.vps для деплоя через GitHub Actions и доступа агента.
+# Ubuntu 22.04, 24.04 или 26.04: sudo bash setup-live-vps.sh [--caddie-key файл.pub]
 set -euo pipefail
 
 setup_key() {
@@ -17,6 +17,13 @@ authorize_key() {
     touch "$file"
     chmod 600 "$file"
     grep -qxF -- "$public" "$file" || printf '\n%s\n' "$public" >> "$file"
+}
+
+authorize_user_key() {
+    local user=$1 public=$2 home_dir
+    home_dir=$(getent passwd "$user" | cut -d: -f6)
+    runuser -u "$user" -- install -d -m 0700 "$home_dir/.ssh"
+    runuser -u "$user" -- bash -c "$(declare -f authorize_key); authorize_key \"\$1\" \"\$2\"" bash "$home_dir/.ssh/authorized_keys" "$public"
 }
 
 setup_ssh_password_lockout() (
@@ -89,6 +96,19 @@ main() {
         echo 'Запустите через sudo bash setup-live-vps.sh' >&2
         exit 1
     fi
+    local caddie_public=''
+    if (( $# > 0 )); then
+        if [[ $# != 2 || $1 != --caddie-key || ! -f $2 || ! -r $2 ]]; then
+            echo 'Использование: sudo bash setup-live-vps.sh [--caddie-key файл.pub]' >&2
+            exit 1
+        fi
+        caddie_public=$(<"$2")
+        caddie_public=${caddie_public%$'\r'}
+        if [[ $caddie_public == *$'\n'* || ! $caddie_public =~ ^(ssh-|ecdsa-|sk-) ]]; then
+            echo 'Файл --caddie-key должен содержать один публичный SSH-ключ OpenSSH.' >&2
+            exit 1
+        fi
+    fi
     source /etc/os-release
     if [[ $ID != ubuntu || ! $VERSION_ID =~ ^(22|24|26)\.04$ ]]; then
         echo 'Поддерживается Ubuntu 22.04, 24.04 и 26.04.' >&2
@@ -99,6 +119,10 @@ main() {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y --no-install-recommends openssh-server ca-certificates libpam-modules ufw
+    if [[ -n $caddie_public ]] && ! ssh-keygen -lf /dev/stdin <<< "$caddie_public" >/dev/null 2>&1; then
+        echo 'Недействительный публичный SSH-ключ в файле --caddie-key.' >&2
+        exit 1
+    fi
     ufw default deny incoming
     ufw allow 22,443/tcp
     ufw --force enable
@@ -123,15 +147,23 @@ main() {
     # Приватный ключ хранится в каталоге root. authorized_keys правит сам github.
     local key_dir=/root/.ssh/live-vps
     install -d -m 0700 "$key_dir"
-    local home_dir
-    home_dir=$(getent passwd github | cut -d: -f6)
-    runuser -u github -- install -d -m 0700 "$home_dir/.ssh"
     local public
     public=$(setup_key "$key_dir/deploy_key")
-    runuser -u github -- bash -c "$(declare -f authorize_key); authorize_key \"\$1\" \"\$2\"" bash "$home_dir/.ssh/authorized_keys" "$public"
+    authorize_user_key github "$public"
     runuser -u github -- docker info >/dev/null
     runuser -u github -- docker compose version
     runuser -u github -- test -w /srv/deploy
+
+    if ! id caddie >/dev/null 2>&1; then
+        useradd --create-home --user-group --shell /bin/bash caddie
+    fi
+    usermod -aG docker,systemd-journal caddie
+    if [[ -n $caddie_public ]]; then
+        authorize_user_key caddie "$caddie_public"
+    fi
+    runuser -u caddie -- docker info >/dev/null
+    runuser -u caddie -- docker compose version
+
     setup_ssh_password_lockout
     cat <<EOF
 Готово. В репозитории приложения → Settings → Environments → prod укажите:
@@ -139,8 +171,13 @@ main() {
   Secret: PROD_SSH_KEY — весь вывод команды sudo cat $key_dir/deploy_key
 Затем запустите Actions → Deploy to production → Run workflow.
 EOF
+    if [[ -n $caddie_public ]]; then
+        echo "С агентского VPS проверьте: ssh -i ~/.ssh/live-vps-caddie caddie@live.vps 'docker ps -a'"
+    else
+        echo 'Чтобы добавить ключ агента, запустите скрипт с параметром --caddie-key файл.pub.'
+    fi
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-    main
+    main "$@"
 fi
