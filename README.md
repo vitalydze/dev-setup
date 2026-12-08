@@ -13,25 +13,24 @@ sudo bash setup-live-vps.sh
 
 ### SSH-доступ агента к live VPS
 
-На агентском VPS под пользователем, от которого работает агент, создай отдельный ключ:
+При запуске `sudo bash setup-live-vps.sh` ответь `y` на вопрос о создании пользователя для агента. На вопрос об имени нажми Enter, чтобы оставить `caddie`. Установщик добавит пользователя в `docker` и `systemd-journal`. Группа `docker` даёт права уровня root на live VPS.
+
+На агентском VPS под `root` выполни одну команду. Нужен уже настроенный SSH-доступ к `root@live.vps`. Подставь адрес live VPS и путь к публичному ключу, который хочешь добавить:
 
 ```bash
-ssh-keygen -t ed25519 -f ~/.ssh/live-vps-caddie -C caddie-live
+ssh-copy-id -f -i /root/.ssh/id_ed25519.pub -t /home/caddie/.ssh/authorized_keys root@live.vps
 ```
 
-Перенеси файл `live-vps-caddie.pub` на live VPS через свой админский доступ. На live VPS запусти установщик с этим файлом:
+На Ubuntu 22.04 у `ssh-copy-id` нет опции `-t`. С такого VPS под `root` используй:
 
 ```bash
-sudo bash setup-live-vps.sh --caddie-key ./live-vps-caddie.pub
+ssh root@live.vps 'runuser -u caddie -- tee -a /home/caddie/.ssh/authorized_keys >/dev/null' < /root/.ssh/id_ed25519.pub
 ```
 
-Установщик создаёт `caddie`, добавляет его в группы `docker` и `systemd-journal` и дописывает ключ к существующим. Его можно запускать повторно. Группа `docker` даёт права уровня root на live VPS.
-
-Проверка с агентского VPS (`live.vps` замени адресом сервера). При первом подключении сверь отпечаток ключа хоста:
+Проверка с агентского VPS:
 
 ```bash
-ssh -i ~/.ssh/live-vps-caddie caddie@live.vps 'docker ps -a'
-ssh -i ~/.ssh/live-vps-caddie -o BatchMode=yes caddie@live.vps 'journalctl -u docker.service -n 50 --no-pager'
+ssh caddie@live.vps 'docker ps -a'
 ```
 
 ## Настройка агентского сервера
