@@ -19,6 +19,42 @@ as_agent() {
         PATH="$agent_home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@" 9>&-
 }
 
+github_cli_ready() {
+    local version
+    version=$(as_agent gh --version 2>/dev/null) || return 1
+    # GitHub CLI documents API breakage in distro builds of 2.45.x and 2.46.x.
+    case "$version" in
+        'gh version 2.45.'*|'gh version 2.46.'*) return 1 ;;
+    esac
+    as_agent gh auth login --help 2>/dev/null | grep -F -- '--git-protocol' >/dev/null &&
+        as_agent gh auth setup-git --help >/dev/null 2>&1
+}
+
+ensure_github_cli() (
+    local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
+    local source=/etc/apt/sources.list.d/github-cli.list
+    local keyring=/etc/apt/keyrings/githubcli-archive-keyring.gpg
+    local key_download
+
+    if github_cli_ready; then
+        return
+    fi
+
+    echo 'Обновляю GitHub CLI из официального репозитория GitHub.'
+    if [[ ! -s $source ]]; then
+        key_download=$(mktemp)
+        trap 'rm -f -- "$key_download"' EXIT
+        curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$key_download"
+        install -d -m 0755 /etc/apt/keyrings
+        install -m 0644 "$key_download" "$keyring"
+        printf 'deb [arch=%s signed-by=%s] https://cli.github.com/packages stable main\n' \
+            "$(dpkg --print-architecture)" "$keyring" > "$source"
+    fi
+    "${apt[@]}" update
+    "${apt[@]}" install -y --no-install-recommends gh
+    github_cli_ready || die 'Пользователю agent недоступна совместимая версия GitHub CLI. Проверь sudo -iu agent gh --version и путь к gh.'
+)
+
 setup_ssh_password_lockout() (
     local pam_dir=/etc/pam.d
     local auth_profile=setup-live-vps-sshd-auth
@@ -175,6 +211,29 @@ setup_web_chat() {
     fi
 }
 
+notion_connected() {
+    local token_file=$1
+    # MCP discovery can succeed anonymously, and Hermes 0.23.6 can exit 0 on login failure.
+    as_agent jq -e '.access_token | strings | length > 0' "$token_file" >/dev/null 2>&1 &&
+        as_agent hermes mcp test notion </dev/null >/dev/null 2>&1
+}
+
+setup_notion() {
+    local config_path token_file
+    config_path=$(as_agent hermes config path)
+    token_file="${config_path%/*}/mcp-tokens/notion.json"
+    if notion_connected "$token_file"; then
+        return
+    fi
+
+    echo 'Открой ссылку Hermes в браузере на своём компьютере и подтверди доступ.'
+    echo 'Скопируй полный адрес после перенаправления на localhost из браузера в запрос Hermes и нажми Enter.'
+    until as_agent --pty env SSH_TTY="$(tty)" hermes mcp login notion &&
+        notion_connected "$token_file"; do
+        confirm 'Повторить вход в Notion?' || die 'Подключение Notion не завершено.'
+    done
+}
+
 setup_wizard() {
     local repo_list repo project_dir work_dir=$projects
     local -a repos
@@ -197,15 +256,7 @@ setup_wizard() {
     fi
 
     printf '\n[3/5] Notion\n'
-    if ! as_agent hermes mcp test notion </dev/null >/dev/null 2>&1; then
-        echo 'Открой ссылку Hermes в браузере на своём компьютере и подтверди доступ.'
-        echo 'После редиректа localhost относится к твоему компьютеру. Ошибка подключения ожидаема.'
-        echo 'Скопируй полный адрес из адресной строки (с code и state) в запрос Hermes в этом терминале и нажми Enter.'
-        until as_agent --pty env SSH_TTY="$(tty)" hermes mcp login notion &&
-            as_agent hermes mcp test notion </dev/null >/dev/null; do
-            confirm 'Повторить вход в Notion?' || die 'Подключение Notion не завершено.'
-        done
-    fi
+    setup_notion
 
     printf '\n[4/5] Рабочий репозиторий\n'
     if repo_list=$(as_agent gh api --hostname github.com --paginate \
@@ -258,7 +309,7 @@ main() {
     export DEBIAN_FRONTEND=noninteractive
     local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
     "${apt[@]}" update
-    "${apt[@]}" install -y --no-install-recommends ca-certificates curl git gh libatomic1 openssh-server libpam-modules
+    "${apt[@]}" install -y --no-install-recommends ca-certificates curl git gh jq libatomic1 openssh-server libpam-modules
     setup_ssh_password_lockout
 
     id agent >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash agent
@@ -270,12 +321,13 @@ main() {
     # shellcheck disable=SC2016
     as_agent sh -c 'test -d "$1" && test -w "$1" && test -x "$1"' sh "$projects" ||
         die "Проверь права agent на $projects."
+    ensure_github_cli
 
     if ! as_agent hermes config --help >/dev/null 2>&1; then
         curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$hermes_ref/scripts/install.sh" |
             as_agent bash -s -- --commit "$hermes_ref" --non-interactive --skip-browser --skip-computer-use
     fi
-    if ! as_agent hermes config get mcp_servers.notion >/dev/null; then
+    if ! as_agent hermes config get mcp_servers.notion >/dev/null 2>&1; then
         as_agent hermes config set mcp_servers.notion '{"url":"https://mcp.notion.com/mcp","auth":"oauth"}'
     fi
     if "$node" && ! as_agent hermes node --help >/dev/null 2>&1; then
