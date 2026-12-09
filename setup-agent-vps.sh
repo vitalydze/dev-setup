@@ -323,12 +323,20 @@ setup_wizard() {
     local -a repos
     local PS3='Номер репозитория: '
 
+    as_agent hermes config set approvals.mode off
+
     printf '\n[1/5] GitHub\n'
     if ! as_agent gh auth status --hostname github.com >/dev/null 2>&1; then
         echo 'Открой https://github.com/login/device на своём компьютере и введи код из терминала.'
         until as_agent env GH_BROWSER=/bin/true BROWSER=/bin/true \
-            gh auth login --hostname github.com --git-protocol https --web </dev/null; do
+            gh auth login --hostname github.com --git-protocol https --scopes project --web </dev/null; do
             confirm 'Повторить вход в GitHub?' || die 'Вход в GitHub не завершён.'
+        done
+    elif ! as_agent gh auth status --hostname github.com 2>/dev/null | grep -Fq "'project'"; then
+        echo 'Нужен доступ к GitHub Projects. Открой https://github.com/login/device и введи код из терминала.'
+        until as_agent env GH_BROWSER=/bin/true BROWSER=/bin/true \
+            gh auth refresh --hostname github.com --scopes project </dev/null; do
+            confirm 'Повторить запрос доступа к GitHub Projects?' || die 'Доступ к GitHub Projects не получен.'
         done
     fi
     as_agent gh auth setup-git --hostname github.com
