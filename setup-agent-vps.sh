@@ -301,6 +301,23 @@ setup_notion() {
     done
 }
 
+setup_github_git_identity() {
+    local profile name email
+
+    profile=$(as_agent gh api --hostname github.com user) ||
+        die 'Не удалось получить профиль текущего аккаунта GitHub.'
+    name=$(jq -er 'if (.name // "" | test("\\S")) then .name else .login end' <<< "$profile") ||
+        die 'В профиле GitHub не найдено имя автора коммитов.'
+    email=$(jq -er '
+        if (.email // "" | length) > 0 then .email
+        elif .id and .login then "\(.id)+\(.login)@users.noreply.github.com"
+        else empty end
+    ' <<< "$profile") || die 'Не удалось определить email автора коммитов для аккаунта GitHub.'
+
+    as_agent git config --global -- user.name "$name"
+    as_agent git config --global -- user.email "$email"
+}
+
 setup_wizard() {
     local repo_list repo project_dir work_dir=$projects
     local -a repos
@@ -315,6 +332,7 @@ setup_wizard() {
         done
     fi
     as_agent gh auth setup-git --hostname github.com
+    setup_github_git_identity
 
     printf '\n[2/5] OpenRouter\n'
     if ! as_agent hermes auth status openrouter | grep -Fx 'openrouter: logged in' >/dev/null; then
