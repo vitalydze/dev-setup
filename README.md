@@ -7,16 +7,9 @@
 curl -fsSLO https://raw.githubusercontent.com/vitalydze/dev-setup/main/setup-live-vps.sh && sudo bash setup-live-vps.sh
 ```
 
-```
-sudo bash setup-live-vps.sh
-```
-
 ### SSH-доступ агента к live VPS
 
-При запуске `sudo bash setup-live-vps.sh` ответь `y` на вопрос о создании пользователя для агента. На вопрос об имени нажми Enter, чтобы оставить `caddie`. Установщик добавит пользователя в `docker` и `systemd-journal`. Группа `docker` даёт права уровня root на live VPS.
-
-На агентском VPS под `root` выполни одну команду. Нужен уже настроенный SSH-доступ к `root@live.vps`. Подставь адрес live VPS и путь к публичному ключу, который хочешь добавить:
-
+Попробовать так на современной убунту
 ```bash
 ssh-copy-id -f -i /root/.ssh/id_ed25519.pub -t /home/caddie/.ssh/authorized_keys root@live.vps
 ```
