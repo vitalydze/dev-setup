@@ -115,12 +115,12 @@ setup_agent_user() {
         runuser -u "$user" -- bash -c "$(declare -f authorize_key); authorize_key \"\$1\" \"\$2\"" bash "$key_file" "$public"
     else
         runuser -u "$user" -- sh -c 'umask 077; touch "$1" && chmod 0600 "$1"' sh "$key_file"
-        echo 'Чтобы добавить ключ, запустите настройку снова и вставьте вывод sudo cat /root/.ssh/id_ed25519.pub с dev VPS.'
+        echo 'Чтобы добавить ключ, запустите настройку снова и вставьте вывод sudo -iu agent cat /home/agent/.ssh/id_ed25519.pub с dev VPS.'
     fi
     runuser -u "$user" -- docker info >/dev/null
     runuser -u "$user" -- docker compose version
 
-    printf 'Проверка с dev VPS под root: ssh -i /root/.ssh/id_ed25519 %s@live.vps "docker ps -a"\n' "$user"
+    printf 'Проверка с dev VPS: sudo -iu agent ssh %s@live.vps "docker ps -a"\n' "$user"
     echo 'Если имя live.vps недоступно с dev VPS, укажите IP сервера.'
 }
 

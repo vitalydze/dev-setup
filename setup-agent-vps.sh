@@ -9,20 +9,28 @@ usage='sudo bash setup-agent-vps.sh [--with-node-plugin]'
 
 die() { echo "$*" >&2; exit 1; }
 
-setup_live_ssh_key() (
-    local key=/root/.ssh/id_ed25519 public
-    install -d -m 0700 /root/.ssh
+setup_live_ssh_key() {
+    as_agent bash -s <<'BASH'
+    set -euo pipefail
+    key="$HOME/.ssh/id_ed25519"
+    install -d -m 0700 "$HOME/.ssh"
     umask 077
     if [[ ! -e $key ]]; then
-        [[ ! -e $key.pub ]] || die "Найден $key.pub без приватного ключа $key."
-        ssh-keygen -q -t ed25519 -N '' -C root@dev-vps -f "$key"
+        if [[ -e $key.pub ]]; then
+            echo "Найден $key.pub без приватного ключа $key." >&2
+            exit 1
+        fi
+        ssh-keygen -q -t ed25519 -N '' -C agent@dev-vps -f "$key"
     elif [[ ! -s $key.pub ]]; then
-        public=$(ssh-keygen -y -P '' -f "$key") ||
-            die "Восстанови публичный ключ командой ssh-keygen -y -f $key."
+        public=$(ssh-keygen -y -P '' -f "$key") || {
+            echo "Восстанови публичный ключ командой ssh-keygen -y -f $key." >&2
+            exit 1
+        }
         printf '%s\n' "$public" > "$key.pub"
     fi
-    printf 'Публичный ключ для доступа к live VPS: sudo cat %s.pub\n' "$key"
-)
+BASH
+    printf 'Публичный ключ агента для доступа к live VPS: sudo -iu agent cat %s/.ssh/id_ed25519.pub\n' "$agent_home"
+}
 
 setup_swap() (
     local swap=/swap-hermes tmp
@@ -371,11 +379,11 @@ main() {
     "${apt[@]}" update
     "${apt[@]}" install -y --no-install-recommends ca-certificates curl git gh jq libatomic1 openssh-client openssh-server libpam-modules
     setup_ssh_password_lockout
-    setup_live_ssh_key
 
     id agent >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash agent
     [[ $(id -u agent) != 0 ]] || die 'Пользователь agent должен быть непривилегированным.'
     agent_home=$(getent passwd agent | cut -d: -f6)
+    setup_live_ssh_key
     if [[ ! -e $projects ]]; then
         install -d -m 0750 -o agent -g "$(id -gn agent)" "$projects"
     fi

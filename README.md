@@ -15,12 +15,14 @@ curl -fsSLO https://raw.githubusercontent.com/vitalydze/dev-setup/main/setup-age
 
 ### Настройка ssh доступа к live.vps с dev.vps
 
+Скопируй публичный ключ пользователя `agent` с dev VPS:
+
 ```bash
-ssh root@live.vps 'runuser -u caddie -- tee -a /home/caddie/.ssh/authorized_keys >/dev/null' < /root/.ssh/id_ed25519.pub
+sudo -iu agent cat /home/agent/.ssh/id_ed25519.pub
 ```
 
-Проверка с агентского VPS:
+На live VPS запусти `setup-live-vps.sh`, выбери настройку SSH-пользователя `caddie` и вставь эту строку. Проверь подключение с dev VPS. Если `live.vps` там недоступен по имени, используй IP сервера:
 
 ```bash
-ssh caddie@live.vps 'docker ps -a'
+sudo -iu agent ssh caddie@live.vps 'docker ps -a'
 ```
