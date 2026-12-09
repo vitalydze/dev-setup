@@ -9,6 +9,28 @@ usage='sudo bash setup-agent-vps.sh [--with-node-plugin]'
 
 die() { echo "$*" >&2; exit 1; }
 
+setup_swap() (
+    local swap=/swap-hermes tmp
+
+    if [[ -L $swap || ( -e $swap && ! -f $swap ) ]]; then
+        die "Ожидался обычный файл подкачки: $swap"
+    fi
+    if ! swapon --noheadings --show=NAME | grep -Fxq "$swap"; then
+        if [[ ! -e $swap ]]; then
+            tmp=$(mktemp /swap-hermes.XXXXXX)
+            trap 'rm -f -- "$tmp"' EXIT
+            dd if=/dev/zero of="$tmp" bs=1M count=2048 status=none
+            mkswap "$tmp"
+            mv -T -- "$tmp" "$swap"
+        fi
+        chmod 0600 "$swap"
+        swapon "$swap"
+    fi
+    if ! awk -v swap="$swap" '$1 == swap && $3 == "swap" { found = 1 } END { exit !found }' /etc/fstab; then
+        printf '\n%s none swap sw 0 0\n' "$swap" >> /etc/fstab
+    fi
+)
+
 as_agent() {
     local -a runuser_options=()
     if [[ $1 == --pty ]]; then
@@ -126,11 +148,33 @@ confirm() {
         [[ ${answer,,} =~ ^(y|yes|д|да)?$ ]]
 }
 
+ensure_caddy() (
+    local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
+    local repo=https://dl.cloudsmith.io/public/caddy/stable
+    local keyring=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    local source=/etc/apt/sources.list.d/caddy-stable.list
+    local tmp_dir
+
+    if ! apt-cache policy caddy | awk '$1 == "Candidate:" && $2 != "(none)" { found = 1 } END { exit !found }'; then
+        if [[ ! -s $source || ! -s $keyring ]]; then
+            "${apt[@]}" install -y --no-install-recommends gpg
+            tmp_dir=$(mktemp -d)
+            trap 'rm -rf -- "$tmp_dir"' EXIT
+            curl -fsSL "$repo/gpg.key" -o "$tmp_dir/caddy.asc"
+            gpg --batch --dearmor -o "$tmp_dir/caddy.gpg" "$tmp_dir/caddy.asc"
+            install -m 0644 "$tmp_dir/caddy.gpg" "$keyring"
+            printf 'deb [signed-by=%s] %s/deb/debian any-version main\n' "$keyring" "$repo" > "$source"
+        fi
+        "${apt[@]}" update
+    fi
+    "${apt[@]}" install -y --no-install-recommends caddy
+)
+
 setup_web_proxy() (
     local domain=$1 config=/etc/caddy/Caddyfile marker='# setup-agent-vps: Hermes Webapp'
     local candidate
 
-    apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends caddy
+    ensure_caddy
     [[ -f $config ]] || die 'Не найден Caddyfile.'
 
     if grep -Fq "$marker " "$config"; then
@@ -305,6 +349,7 @@ main() {
     cd /
     exec 9>/run/setup-agent-vps.lock
     flock 9
+    setup_swap
 
     export DEBIAN_FRONTEND=noninteractive
     local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
