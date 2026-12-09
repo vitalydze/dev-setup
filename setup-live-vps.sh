@@ -12,11 +12,19 @@ setup_key() {
 }
 
 authorize_key() {
-    local file=$1 public=$2
+    local file=$1 public=$2 type blob
+    read -r type blob _ <<< "$public"
     umask 077
     touch "$file"
     chmod 600 "$file"
-    grep -qxF -- "$public" "$file" || printf '\n%s\n' "$public" >> "$file"
+    awk -v type="$type" -v blob="$blob" '
+        !/^[[:space:]]*#/ {
+            for (i = 1; i < NF; i++) {
+                if ($i == type && $(i + 1) == blob) found = 1
+            }
+        }
+        END { exit !found }
+    ' "$file" || printf '\n%s\n' "$public" >> "$file"
 }
 
 setup_ssh_password_lockout() (
@@ -85,7 +93,13 @@ setup_ssh_password_lockout() (
 )
 
 setup_agent_user() {
-    local user=$1 home_dir key_file
+    local user=$1 public=${2:-} home_dir key_file
+    if [[ -n $public ]] &&
+        { [[ $public != ssh-ed25519\ * || $public == *$'\n'* ]] ||
+          ! ssh-keygen -l -f - <<< "$public" >/dev/null 2>&1; }; then
+        echo 'Вставьте одну строку публичного ключа ssh-ed25519 с dev VPS.' >&2
+        return 1
+    fi
     if ! id "$user" >/dev/null 2>&1; then
         useradd --create-home --user-group --shell /bin/bash "$user"
     fi
@@ -97,20 +111,17 @@ setup_agent_user() {
     home_dir=$(getent passwd "$user" | cut -d: -f6)
     key_file="$home_dir/.ssh/authorized_keys"
     runuser -u "$user" -- install -d -m 0700 "$home_dir/.ssh"
-    runuser -u "$user" -- sh -c 'umask 077; touch "$1" && chmod 0600 "$1"' sh "$key_file"
+    if [[ -n $public ]]; then
+        runuser -u "$user" -- bash -c "$(declare -f authorize_key); authorize_key \"\$1\" \"\$2\"" bash "$key_file" "$public"
+    else
+        runuser -u "$user" -- sh -c 'umask 077; touch "$1" && chmod 0600 "$1"' sh "$key_file"
+        echo 'Чтобы добавить ключ, запустите настройку снова и вставьте вывод sudo cat /root/.ssh/id_ed25519.pub с dev VPS.'
+    fi
     runuser -u "$user" -- docker info >/dev/null
     runuser -u "$user" -- docker compose version
 
-    cat <<EOF
-
-Чтобы добавить ключ, выполните с агентского VPS под root (нужен действующий SSH-доступ root@live.vps):
-  ssh-copy-id -f -i /root/.ssh/id_ed25519.pub -t "$key_file" root@live.vps
-Для клиента без опции -t, например в Ubuntu 22.04:
-  ssh root@live.vps 'runuser -u $user -- tee -a "$key_file" >/dev/null' < /root/.ssh/id_ed25519.pub
-Замените live.vps на адрес сервера и при необходимости укажите свой файл .pub.
-Проверка с агентского VPS:
-  ssh $user@live.vps 'docker ps -a'
-EOF
+    printf 'Проверка с dev VPS под root: ssh -i /root/.ssh/id_ed25519 %s@live.vps "docker ps -a"\n' "$user"
+    echo 'Если имя live.vps недоступно с dev VPS, укажите IP сервера.'
 }
 
 main() {
@@ -123,14 +134,15 @@ main() {
         echo 'Поддерживается Ubuntu 22.04, 24.04 и 26.04.' >&2
         exit 1
     fi
-    local answer agent_user=''
-    if read -r -p 'Создать пользователя для агента? [y/N] ' answer && [[ ${answer,,} =~ ^(y|yes|д|да)$ ]]; then
+    local answer agent_user='' agent_key=''
+    if read -r -p 'Настроить SSH-пользователя для dev VPS? [y/N] ' answer && [[ ${answer,,} =~ ^(y|yes|д|да)$ ]]; then
         read -r -p 'Имя пользователя [caddie]: ' agent_user || return 1
         agent_user=${agent_user:-caddie}
         if [[ ! $agent_user =~ ^[a-z_][a-z0-9_-]{0,31}$ || $agent_user == root || $agent_user == github ]]; then
             echo 'Укажите допустимое имя отдельного пользователя Linux.' >&2
             return 1
         fi
+        read -r -p 'Публичный ключ с dev VPS (Enter — пропустить): ' agent_key || agent_key=''
     fi
     exec 9>/run/setup-live-vps.lock
     flock 9
@@ -179,7 +191,7 @@ main() {
 Затем запустите Actions → Deploy to production → Run workflow.
 EOF
     if [[ -n $agent_user ]]; then
-        setup_agent_user "$agent_user"
+        setup_agent_user "$agent_user" "$agent_key"
     fi
 }
 

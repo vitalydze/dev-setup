@@ -9,6 +9,21 @@ usage='sudo bash setup-agent-vps.sh [--with-node-plugin]'
 
 die() { echo "$*" >&2; exit 1; }
 
+setup_live_ssh_key() (
+    local key=/root/.ssh/id_ed25519 public
+    install -d -m 0700 /root/.ssh
+    umask 077
+    if [[ ! -e $key ]]; then
+        [[ ! -e $key.pub ]] || die "Найден $key.pub без приватного ключа $key."
+        ssh-keygen -q -t ed25519 -N '' -C root@dev-vps -f "$key"
+    elif [[ ! -s $key.pub ]]; then
+        public=$(ssh-keygen -y -P '' -f "$key") ||
+            die "Восстанови публичный ключ командой ssh-keygen -y -f $key."
+        printf '%s\n' "$public" > "$key.pub"
+    fi
+    printf 'Публичный ключ для доступа к live VPS: sudo cat %s.pub\n' "$key"
+)
+
 setup_swap() (
     local swap=/swap-hermes tmp
 
@@ -354,8 +369,9 @@ main() {
     export DEBIAN_FRONTEND=noninteractive
     local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
     "${apt[@]}" update
-    "${apt[@]}" install -y --no-install-recommends ca-certificates curl git gh jq libatomic1 openssh-server libpam-modules
+    "${apt[@]}" install -y --no-install-recommends ca-certificates curl git gh jq libatomic1 openssh-client openssh-server libpam-modules
     setup_ssh_password_lockout
+    setup_live_ssh_key
 
     id agent >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash agent
     [[ $(id -u agent) != 0 ]] || die 'Пользователь agent должен быть непривилегированным.'
