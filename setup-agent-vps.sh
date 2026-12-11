@@ -403,7 +403,7 @@ main() {
     export DEBIAN_FRONTEND=noninteractive
     local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
     "${apt[@]}" update
-    "${apt[@]}" install -y --no-install-recommends ca-certificates curl git gh jq libatomic1 openssh-client openssh-server libpam-modules
+    "${apt[@]}" install -y --no-install-recommends ca-certificates curl git gh jq libatomic1 openssh-client openssh-server libpam-modules nano
     setup_ssh_password_lockout
 
     id agent >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash agent
