@@ -250,13 +250,10 @@ main() {
 
     setup_ssh
     setup_caddy
-    local host_fingerprint
-    host_fingerprint=$(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')
     cat <<EOF
 Готово. В репозитории приложения → Settings → Environments → prod укажите:
   Variables: PROD_SSH_HOST — адрес live.vps, PROD_SSH_PORT — его SSH-порт, PROD_SSH_USER — github.
   Secret: PROD_SSH_KEY — весь вывод команды sudo cat $key_dir/deploy_key
-  Variable: PROD_SSH_FINGERPRINT — $host_fingerprint
 Маршруты Caddy: /etc/caddy/sites/routes.caddy. Настройте их по инструкции в README.
 EOF
     if [[ -n $agent_user ]]; then
