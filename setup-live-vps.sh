@@ -98,7 +98,7 @@ main() {
     flock 9
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y --no-install-recommends openssh-server sudo ca-certificates curl gpg ufw unattended-upgrades
+    apt-get install -y --no-install-recommends openssh-server sudo ca-certificates curl gpg ufw unattended-upgrades nano
     ufw default deny incoming
     ufw allow 22,443/tcp
     ufw allow 80/tcp
