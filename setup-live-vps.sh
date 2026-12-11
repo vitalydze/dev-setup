@@ -27,61 +27,6 @@ authorize_key() {
     ' "$file" || printf '\n%s\n' "$public" >> "$file"
 }
 
-setup_ssh() (
-    local admin=${SUDO_USER:-root} home_dir
-    local config=/etc/ssh/sshd_config.d/00-live-vps.conf candidate previous='' user effective
-
-    if [[ $admin == root ]]; then
-        echo 'Настройки SSH сохранены. Для отключения входа root запустите скрипт через sudo из учётной записи администратора с SSH-ключом.'
-        return 0
-    fi
-
-    home_dir=$(getent passwd "$admin" | cut -d: -f6)
-    if [[ -z $home_dir ]] ||
-        ! runuser -u "$admin" -- ssh-keygen -l -f "$home_dir/.ssh/authorized_keys" >/dev/null 2>&1 ||
-        ! sudo -l -U "$admin" -- /usr/bin/true >/dev/null 2>&1; then
-        echo "Настройки SSH сохранены. Для отключения входа root нужен SSH-ключ и sudo у пользователя $admin."
-        return 0
-    fi
-
-    candidate=$(mktemp /etc/ssh/sshd_config.d/.live-vps.XXXXXX)
-    trap 'rm -f -- "$candidate" "${previous:-}"' EXIT
-    cat > "$candidate" <<'EOF'
-PubkeyAuthentication yes
-AuthenticationMethods publickey
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-PermitRootLogin no
-EOF
-    chmod 0644 "$candidate"
-    if [[ -e $config ]]; then
-        previous=$(mktemp /etc/ssh/sshd_config.d/.live-vps.previous.XXXXXX)
-        cp -p -- "$config" "$previous"
-    fi
-    mv -T -- "$candidate" "$config"
-
-    for user in "$admin" github root; do
-        if effective=$(/usr/sbin/sshd -T -C "user=$user,host=localhost,addr=127.0.0.1") &&
-            grep -Fxq 'authenticationmethods publickey' <<< "$effective" &&
-            grep -Fxq 'passwordauthentication no' <<< "$effective" &&
-            grep -Fxq 'kbdinteractiveauthentication no' <<< "$effective" &&
-            grep -Fxq 'pubkeyauthentication yes' <<< "$effective" &&
-            grep -Fxq 'permitrootlogin no' <<< "$effective"; then
-            continue
-        fi
-        if [[ -n $previous ]]; then mv -T -- "$previous" "$config"; else rm -f -- "$config"; fi
-        echo "Не удалось подтвердить настройки sshd для $user. Исходный конфиг восстановлен." >&2
-        exit 1
-    done
-
-    if ! /usr/sbin/sshd -t || ! systemctl reload ssh; then
-        if [[ -n $previous ]]; then mv -T -- "$previous" "$config"; else rm -f -- "$config"; fi
-        echo 'Не удалось применить настройки sshd. Исходный конфиг восстановлен.' >&2
-        exit 1
-    fi
-    echo "Администрирование по SSH: $admin. Проверьте вход в новой сессии."
-)
-
 setup_caddy() (
     local config=/etc/caddy/Caddyfile marker='# managed by setup-live-vps.sh'
     local repo=https://dl.cloudsmith.io/public/caddy/stable
@@ -139,24 +84,6 @@ EOF
     systemctl enable --now caddy
 )
 
-setup_agent_user() {
-    local user=$1 home_dir key_file
-    if ! id "$user" >/dev/null 2>&1; then
-        useradd --create-home --user-group --shell /bin/bash "$user"
-    fi
-    if [[ $(id -u "$user") == 0 ]]; then
-        echo 'Укажите отдельного пользователя для агента.' >&2
-        return 1
-    fi
-    usermod -aG docker,systemd-journal "$user"
-    home_dir=$(getent passwd "$user" | cut -d: -f6)
-    key_file="$home_dir/.ssh/authorized_keys"
-    runuser -u "$user" -- install -d -m 0700 "$home_dir/.ssh"
-    runuser -u "$user" -- sh -c 'umask 077; touch "$1" && chmod 0600 "$1"' sh "$key_file"
-    runuser -u "$user" -- docker info >/dev/null
-    runuser -u "$user" -- docker compose version
-}
-
 main() {
     if (( EUID != 0 )); then
         echo 'Запустите через sudo bash setup-live-vps.sh' >&2
@@ -166,15 +93,6 @@ main() {
     if [[ $ID != ubuntu || ! $VERSION_ID =~ ^(22|24|26)\.04$ ]]; then
         echo 'Поддерживается Ubuntu 22.04, 24.04 и 26.04.' >&2
         exit 1
-    fi
-    local answer agent_user=''
-    if read -r -p 'Создать пользователя для агента? [y/N] ' answer && [[ ${answer,,} =~ ^(y|yes|д|да)$ ]]; then
-        read -r -p 'Имя пользователя [caddie]: ' agent_user || return 1
-        agent_user=${agent_user:-caddie}
-        if [[ ! $agent_user =~ ^[a-z_][a-z0-9_-]{0,31}$ || $agent_user == root || $agent_user == github ]]; then
-            echo 'Укажите допустимое имя отдельного пользователя Linux.' >&2
-            return 1
-        fi
     fi
     exec 9>/run/setup-live-vps.lock
     flock 9
@@ -216,17 +134,32 @@ main() {
     runuser -u github -- docker compose version
     runuser -u github -- test -w /srv/deploy
 
-    setup_ssh
     setup_caddy
+
+    if ! id caddie >/dev/null 2>&1; then
+        useradd --create-home --home-dir /home/caddie --user-group --shell /bin/bash caddie
+    fi
+    if [[ $(id -u caddie) == 0 ]]; then
+        echo 'У пользователя caddie не должно быть UID 0.' >&2
+        return 1
+    fi
+    usermod -aG docker,systemd-journal caddie
+    local caddie_home
+    caddie_home=$(getent passwd caddie | cut -d: -f6)
+    runuser -u caddie -- install -d -m 0700 "$caddie_home/.ssh"
+    runuser -u caddie -- sh -c 'umask 077; touch "$1" && chmod 0600 "$1"' sh "$caddie_home/.ssh/authorized_keys"
+    runuser -u caddie -- docker info >/dev/null
+    runuser -u caddie -- docker compose version
+
     cat <<EOF
 Готово. В репозитории приложения → Settings → Environments → prod укажите:
   Variables: PROD_SSH_HOST — адрес live.vps, PROD_SSH_PORT — его SSH-порт, PROD_SSH_USER — github.
   Secret: PROD_SSH_KEY — весь вывод команды sudo cat $key_dir/deploy_key
 Маршруты Caddy: /etc/caddy/sites/routes.caddy. Настройте их по инструкции в README.
+
+Чтобы добавить публичный ключ, выполните с dev VPS:
+ssh root@live.vps 'runuser -u caddie -- tee -a "$caddie_home/.ssh/authorized_keys" >/dev/null' < /root/.ssh/id_ed25519.pub
 EOF
-    if [[ -n $agent_user ]]; then
-        setup_agent_user "$agent_user"
-    fi
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
