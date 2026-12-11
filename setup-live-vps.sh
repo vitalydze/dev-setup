@@ -103,7 +103,7 @@ setup_caddy() (
     local config=/etc/caddy/Caddyfile marker='# managed by setup-live-vps.sh'
     local repo=https://dl.cloudsmith.io/public/caddy/stable
     local keyring=/etc/apt/keyrings/caddy-stable.gpg source=/etc/apt/sources.list.d/caddy-stable.list
-    local tmp_dir
+    local tmp_dir routes=/etc/caddy/sites/routes.caddy
 
     if [[ -e $config ]] && ! grep -Fxq "$marker" "$config"; then
         echo "Найден существующий $config без отметки setup-live-vps.sh. Конфигурация сохранена." >&2
@@ -133,6 +133,15 @@ import sites/*.caddy
 EOF
     fi
 
+    if [[ ! -e $routes ]]; then
+        cat <<'EOF' | install -m 0644 /dev/stdin "$routes"
+# Раскомментируйте весь блок и замените домен и порт.
+# example.com {
+#	reverse_proxy 127.0.0.1:8080
+# }
+EOF
+    fi
+
     apt-get update
     apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends caddy
     cat > /etc/apt/apt.conf.d/52-live-vps-caddy <<'EOF'
@@ -146,67 +155,6 @@ EOF
     runuser -u caddy -- caddy validate --config "$config" --adapter caddyfile
     systemctl enable --now caddy
 )
-
-setup_caddy_deploy() {
-    install -d -m 0755 /usr/local/sbin
-    cat <<'SCRIPT' | install -m 0755 /dev/stdin /usr/local/sbin/install-caddy-site
-#!/usr/bin/env bash
-set -euo pipefail
-
-name=${1:-}
-if [[ $# != 1 || ! $name =~ ^[a-z][a-z0-9-]{0,62}$ ]]; then
-    echo 'Укажите имя файла маршрута без расширения.' >&2
-    exit 1
-fi
-
-sites=/etc/caddy/sites
-target=$sites/$name.caddy
-exec 8>/run/install-caddy-site.lock
-flock 8
-
-incoming=$(mktemp "$sites/.$name.incoming.XXXXXX")
-previous=
-rollback=false
-cleanup() {
-    if $rollback; then
-        if [[ -n $previous ]]; then
-            mv -T -- "$previous" "$target"
-        else
-            rm -f -- "$target"
-        fi
-    fi
-    rm -f -- "$incoming" "${previous:-}"
-}
-trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
-
-cat > "$incoming"
-test -s "$incoming"
-if cmp -s -- "$incoming" "$target"; then
-    exit 0
-fi
-chmod 0644 "$incoming"
-if [[ -f $target ]]; then
-    previous=$(mktemp "$sites/.$name.previous.XXXXXX")
-    cp -p -- "$target" "$previous"
-fi
-rollback=true
-mv -T -- "$incoming" "$target"
-
-runuser -u caddy -- caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-systemctl reload caddy
-rollback=false
-SCRIPT
-    local policy
-    policy=$(mktemp)
-    printf 'github ALL=(root) NOPASSWD: /usr/local/sbin/install-caddy-site *\n' > "$policy"
-    if ! visudo -cf "$policy"; then
-        rm -f -- "$policy"
-        return 1
-    fi
-    install -m 0440 "$policy" /etc/sudoers.d/90-caddy-deploy
-    rm -f -- "$policy"
-}
 
 setup_agent_user() {
     local user=$1 public=${2:-} home_dir key_file
@@ -302,7 +250,6 @@ main() {
 
     setup_ssh
     setup_caddy
-    setup_caddy_deploy
     local host_fingerprint
     host_fingerprint=$(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')
     cat <<EOF
@@ -310,7 +257,7 @@ main() {
   Variables: PROD_SSH_HOST — адрес live.vps, PROD_SSH_PORT — его SSH-порт, PROD_SSH_USER — github.
   Secret: PROD_SSH_KEY — весь вывод команды sudo cat $key_dir/deploy_key
   Variable: PROD_SSH_FINGERPRINT — $host_fingerprint
-Запустите workflow деплоя приложения. Он установит маршрут Caddy из своего репозитория.
+Маршруты Caddy: /etc/caddy/sites/routes.caddy. Настройте их по инструкции в README.
 EOF
     if [[ -n $agent_user ]]; then
         setup_agent_user "$agent_user" "$agent_key"
