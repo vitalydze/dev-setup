@@ -28,37 +28,20 @@ authorize_key() {
 }
 
 setup_ssh() (
-    local admin=${SUDO_USER:-root} public=${LIVE_ADMIN_PUBLIC_KEY:-} home_dir
+    local admin=${SUDO_USER:-root} home_dir
     local config=/etc/ssh/sshd_config.d/00-live-vps.conf candidate previous='' user effective
 
     if [[ $admin == root ]]; then
-        admin=live-admin
-        if [[ ! -s /etc/sudoers.d/90-live-admin ]]; then
-            if [[ -z $public ]]; then
-                read -r -p 'Публичный SSH-ключ для live-admin: ' public || exit 1
-            fi
-            if [[ ! $public =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))[[:blank:]] || $public == *$'\n'* ]] ||
-                ! ssh-keygen -l -f - <<< "$public" >/dev/null 2>&1; then
-                echo 'Нужен корректный публичный SSH-ключ администратора.' >&2
-                exit 1
-            fi
-            if ! id "$admin" >/dev/null 2>&1; then
-                useradd --create-home --user-group --shell /bin/bash "$admin"
-            fi
-            home_dir=$(getent passwd "$admin" | cut -d: -f6)
-            install -d -m 0700 -o "$admin" -g "$(id -gn "$admin")" "$home_dir/.ssh"
-            runuser -u "$admin" -- bash -c "$(declare -f authorize_key); authorize_key \"\$1\" \"\$2\"" bash "$home_dir/.ssh/authorized_keys" "$public"
-            printf '%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$admin" |
-                install -m 0440 /dev/stdin /etc/sudoers.d/90-live-admin
-        fi
+        echo 'Настройки SSH сохранены. Для отключения входа root запустите скрипт через sudo из учётной записи администратора с SSH-ключом.'
+        return 0
     fi
 
     home_dir=$(getent passwd "$admin" | cut -d: -f6)
     if [[ -z $home_dir ]] ||
         ! runuser -u "$admin" -- ssh-keygen -l -f "$home_dir/.ssh/authorized_keys" >/dev/null 2>&1 ||
         ! sudo -l -U "$admin" -- /usr/bin/true >/dev/null 2>&1; then
-        echo "Для отключения входа root нужен SSH-ключ и sudo у пользователя $admin." >&2
-        exit 1
+        echo "Настройки SSH сохранены. Для отключения входа root нужен SSH-ключ и sudo у пользователя $admin."
+        return 0
     fi
 
     candidate=$(mktemp /etc/ssh/sshd_config.d/.live-vps.XXXXXX)
@@ -157,13 +140,7 @@ EOF
 )
 
 setup_agent_user() {
-    local user=$1 public=${2:-} home_dir key_file
-    if [[ -n $public ]] &&
-        { [[ $public != ssh-ed25519\ * || $public == *$'\n'* ]] ||
-          ! ssh-keygen -l -f - <<< "$public" >/dev/null 2>&1; }; then
-        echo 'Вставьте одну строку публичного ключа ssh-ed25519 с dev VPS.' >&2
-        return 1
-    fi
+    local user=$1 home_dir key_file
     if ! id "$user" >/dev/null 2>&1; then
         useradd --create-home --user-group --shell /bin/bash "$user"
     fi
@@ -175,17 +152,9 @@ setup_agent_user() {
     home_dir=$(getent passwd "$user" | cut -d: -f6)
     key_file="$home_dir/.ssh/authorized_keys"
     runuser -u "$user" -- install -d -m 0700 "$home_dir/.ssh"
-    if [[ -n $public ]]; then
-        runuser -u "$user" -- bash -c "$(declare -f authorize_key); authorize_key \"\$1\" \"\$2\"" bash "$key_file" "$public"
-    else
-        runuser -u "$user" -- sh -c 'umask 077; touch "$1" && chmod 0600 "$1"' sh "$key_file"
-        echo 'Чтобы добавить ключ, запустите настройку снова и вставьте вывод sudo -iu agent cat /home/agent/.ssh/id_ed25519.pub с dev VPS.'
-    fi
+    runuser -u "$user" -- sh -c 'umask 077; touch "$1" && chmod 0600 "$1"' sh "$key_file"
     runuser -u "$user" -- docker info >/dev/null
     runuser -u "$user" -- docker compose version
-
-    printf 'Проверка с dev VPS: sudo -iu agent ssh %s@live.vps "docker ps -a"\n' "$user"
-    echo 'Если имя live.vps недоступно с dev VPS, укажите IP сервера.'
 }
 
 main() {
@@ -198,15 +167,14 @@ main() {
         echo 'Поддерживается Ubuntu 22.04, 24.04 и 26.04.' >&2
         exit 1
     fi
-    local answer agent_user='' agent_key=''
-    if read -r -p 'Настроить SSH-пользователя для dev VPS? [y/N] ' answer && [[ ${answer,,} =~ ^(y|yes|д|да)$ ]]; then
+    local answer agent_user=''
+    if read -r -p 'Создать пользователя для агента? [y/N] ' answer && [[ ${answer,,} =~ ^(y|yes|д|да)$ ]]; then
         read -r -p 'Имя пользователя [caddie]: ' agent_user || return 1
         agent_user=${agent_user:-caddie}
         if [[ ! $agent_user =~ ^[a-z_][a-z0-9_-]{0,31}$ || $agent_user == root || $agent_user == github ]]; then
             echo 'Укажите допустимое имя отдельного пользователя Linux.' >&2
             return 1
         fi
-        read -r -p 'Публичный ключ с dev VPS (Enter — пропустить): ' agent_key || agent_key=''
     fi
     exec 9>/run/setup-live-vps.lock
     flock 9
@@ -257,7 +225,7 @@ main() {
 Маршруты Caddy: /etc/caddy/sites/routes.caddy. Настройте их по инструкции в README.
 EOF
     if [[ -n $agent_user ]]; then
-        setup_agent_user "$agent_user" "$agent_key"
+        setup_agent_user "$agent_user"
     fi
 }
 
