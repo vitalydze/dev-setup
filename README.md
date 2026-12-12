@@ -31,8 +31,10 @@ curl -fsSLO https://raw.githubusercontent.com/vitalydze/dev-setup/main/setup-age
 
 ### SSH-доступ с dev VPS на live VPS
 
-`setup-live-vps.sh` создаёт пользователя `caddie` и файл `/home/caddie/.ssh/authorized_keys`. С dev VPS под `root` выполните команду, которую напечатает скрипт:
+`setup-live-vps.sh` создаёт пользователя `caddie` и файл `/home/caddie/.ssh/authorized_keys`. Выполните в Bash на dev VPS от `root` команду, которую напечатает скрипт. Она читает публичный SSH-ключ пользователя `agent`, под которым работает Hermes, и добавляет его в `authorized_keys` пользователя `caddie` через административный вход `root@live.vps`.
 
 ```bash
-ssh root@live.vps 'runuser -u caddie -- tee -a "/home/caddie/.ssh/authorized_keys" >/dev/null' < /root/.ssh/id_ed25519.pub
+agent_key=$(runuser -u agent -- sh -c 'cat "$HOME/.ssh/id_ed25519.pub"') &&
+  [[ -n $agent_key ]] &&
+  ssh root@live.vps 'runuser -u caddie -- tee -a "/home/caddie/.ssh/authorized_keys" >/dev/null' <<< "$agent_key"
 ```

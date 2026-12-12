@@ -157,8 +157,10 @@ main() {
   Secret: PROD_SSH_KEY — весь вывод команды sudo cat $key_dir/deploy_key
 Маршруты Caddy: /etc/caddy/sites/routes.caddy. Настройте их по инструкции в README.
 
-Чтобы добавить публичный ключ, выполните с dev VPS:
-ssh root@live.vps 'runuser -u caddie -- tee -a "$caddie_home/.ssh/authorized_keys" >/dev/null' < /root/.ssh/id_ed25519.pub
+Чтобы добавить публичный SSH-ключ пользователя agent для доступа Hermes, выполните команду в Bash на dev VPS от root.
+agent_key=\$(runuser -u agent -- sh -c 'cat "\$HOME/.ssh/id_ed25519.pub"') &&
+  [[ -n \$agent_key ]] &&
+  ssh root@live.vps 'runuser -u caddie -- tee -a "$caddie_home/.ssh/authorized_keys" >/dev/null' <<< "\$agent_key"
 EOF
 }
 
