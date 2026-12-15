@@ -42,3 +42,16 @@ agent_key=$(runuser -u agent -- sh -c 'cat "$HOME/.ssh/id_ed25519.pub"') &&
   [[ -n $agent_key ]] &&
   ssh root@live.vps 'runuser -u caddie -- tee -a "/home/caddie/.ssh/authorized_keys" >/dev/null' <<< "$agent_key"
 ```
+
+### Приватные образы GHCR
+
+При первом входе и повторной настройке скрипт проверяет права GitHub CLI на изменение Projects (`project`) и чтение пакетов (`read:packages`). Аккаунту также нужен доступ к самому пакету.
+
+На существующем VPS выполните от имени `agent` для обновления прав без повторного запуска мастера и входа Docker в GHCR:
+
+```bash
+gh auth refresh --hostname github.com --scopes read:packages
+gh auth token --hostname github.com | docker login ghcr.io -u "$(gh api --hostname github.com user --jq .login)" --password-stdin
+```
+
+После входа через мастер для авторизации Docker достаточно второй команды. Без хранилища учётных данных Docker сохраняет токен в `~/.docker/config.json` без шифрования.

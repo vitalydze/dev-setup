@@ -316,16 +316,17 @@ setup_notion() {
     done
 }
 
-github_projects_write_granted() {
+github_scopes_granted() {
     local headers
     headers=$(as_agent gh api --hostname github.com --include --silent user) ||
         die 'Не удалось проверить права токена GitHub.'
     awk '
         tolower($0) ~ /^x-oauth-scopes:/ {
             sub(/^[^:]*:/, "")
-            if ($0 ~ /(^|,)[[:space:]]*project[[:space:]]*(,|$)/) granted = 1
+            if ($0 ~ /(^|,)[[:space:]]*project[[:space:]]*(,|$)/) projects = 1
+            if ($0 ~ /(^|,)[[:space:]]*(read|write):packages[[:space:]]*(,|$)/) packages = 1
         }
-        END { exit !granted }
+        END { exit !(projects && packages) }
     ' <<< "$headers"
 }
 
@@ -357,16 +358,16 @@ setup_wizard() {
     if ! as_agent gh auth status --hostname github.com >/dev/null 2>&1; then
         echo 'Открой https://github.com/login/device на своём компьютере и введи код из терминала.'
         until as_agent env GH_BROWSER=/bin/true BROWSER=/bin/true \
-            gh auth login --hostname github.com --git-protocol https --scopes project --web </dev/null; do
+            gh auth login --hostname github.com --git-protocol https --scopes project,read:packages --web </dev/null; do
             confirm 'Повторить вход в GitHub?' || die 'Вход в GitHub не завершён.'
         done
     fi
-    if ! github_projects_write_granted; then
-        echo 'Нужен доступ на чтение и изменение задач GitHub Projects. Открой https://github.com/login/device и введи код из терминала.'
+    if ! github_scopes_granted; then
+        echo 'Нужны права на изменение GitHub Projects и чтение образов GHCR. Открой https://github.com/login/device и введи код из терминала.'
         until as_agent env GH_BROWSER=/bin/true BROWSER=/bin/true \
-            gh auth refresh --hostname github.com --scopes project </dev/null &&
-            github_projects_write_granted; do
-            confirm 'Повторить запрос доступа к GitHub Projects?' || die 'Доступ на чтение и изменение задач GitHub Projects не получен.'
+            gh auth refresh --hostname github.com --scopes project,read:packages </dev/null &&
+            github_scopes_granted; do
+            confirm 'Повторить запрос доступа к GitHub Projects и GHCR?' || die 'Не получены все необходимые права для GitHub Projects и GHCR.'
         done
     fi
     as_agent gh auth setup-git --hostname github.com
