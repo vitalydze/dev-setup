@@ -29,6 +29,10 @@ sudo -u caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &
 curl -fsSLO https://raw.githubusercontent.com/vitalydze/dev-setup/main/setup-agent-vps.sh && sudo bash setup-agent-vps.sh
 ```
 
+Скрипт устанавливает Docker и Docker Compose, включает автозапуск Docker и проверяет доступ от имени `agent`. Пользователь может запускать тесты без `sudo`. Членство в группе `docker` фактически даёт права root на dev VPS.
+
+Если при повторном запуске скрипта `agent` впервые получил доступ к Docker, заново войдите в открытые SSH-сеансы этого пользователя и перезапустите уже работающие процессы Hermes. Для пользовательских служб systemd может потребоваться перезагрузка VPS.
+
 ### SSH-доступ с dev VPS на live VPS
 
 `setup-live-vps.sh` создаёт пользователя `caddie` и файл `/home/caddie/.ssh/authorized_keys`. Выполните в Bash на dev VPS от `root` команду, которую напечатает скрипт. Она читает публичный SSH-ключ пользователя `agent`, под которым работает Hermes, и добавляет его в `authorized_keys` пользователя `caddie` через административный вход `root@live.vps`.

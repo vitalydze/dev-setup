@@ -64,6 +64,21 @@ as_agent() {
         PATH="$agent_home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@" 9>&-
 }
 
+setup_docker() {
+    local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
+
+    if dpkg-query -W -f='${Status}' docker-ce-cli 2>/dev/null | grep -qx 'install ok installed'; then
+        "${apt[@]}" install -y --no-remove --no-upgrade docker-ce docker-compose-plugin docker-buildx-plugin
+    else
+        "${apt[@]}" install -y --no-remove --no-upgrade docker.io docker-compose-v2
+    fi
+    systemctl enable --now docker
+    usermod -aG docker agent
+    as_agent docker --host unix:///var/run/docker.sock info >/dev/null ||
+        die 'Пользователь agent не может подключиться к локальному Docker.'
+    as_agent docker compose version || die 'Пользователю agent недоступен Docker Compose.'
+}
+
 github_cli_ready() {
     local version
     version=$(as_agent gh --version 2>/dev/null) || return 1
@@ -424,6 +439,7 @@ main() {
     id agent >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash agent
     [[ $(id -u agent) != 0 ]] || die 'Пользователь agent должен быть непривилегированным.'
     agent_home=$(getent passwd agent | cut -d: -f6)
+    setup_docker
     setup_live_ssh_key
     if [[ ! -e $projects ]]; then
         install -d -m 0750 -o agent -g "$(id -gn agent)" "$projects"
