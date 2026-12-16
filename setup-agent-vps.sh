@@ -33,14 +33,14 @@ BASH
 }
 
 setup_swap() (
-    local swap=/swap-hermes tmp
+    local swap=/swapfile tmp
 
     if [[ -L $swap || ( -e $swap && ! -f $swap ) ]]; then
         die "Ожидался обычный файл подкачки: $swap"
     fi
     if ! swapon --noheadings --show=NAME | grep -Fxq "$swap"; then
         if [[ ! -e $swap ]]; then
-            tmp=$(mktemp /swap-hermes.XXXXXX)
+            tmp=$(mktemp "$swap.XXXXXX")
             trap 'rm -f -- "$tmp"' EXIT
             dd if=/dev/zero of="$tmp" bs=1M count=2048 status=none
             mkswap "$tmp"
@@ -293,6 +293,30 @@ setup_web_chat() {
     fi
 }
 
+setup_soul() {
+    as_agent bash -s <<'BASH'
+    set -euo pipefail
+    umask 077
+    config=$(hermes config path)
+    soul="${config%/*}/SOUL.md"
+    if [[ -f $soul ]] && grep -Fxq '## Память' "$soul"; then
+        exit 0
+    fi
+    if [[ -s $soul ]]; then
+        printf '\n\n' >> "$soul"
+    fi
+    cat >> "$soul" <<'SOUL'
+## Память
+
+Начинай сессию со Strata в Notion (`mcp__notion__notion_search` → `mcp__notion__notion_fetch`). Без однозначного совпадения запроси ссылку. Читай только нужное. `connectors__notion__*` не используй.
+
+«Работа и разработка» → проект. Стиль — Code Style Practices. Серверы — «Инфраструктура». Правила и команды сверяй с репозиторием.
+
+MCP недоступен — сообщи и продолжай. Локальные навыки Hermes не меняй и не создавай.
+SOUL
+BASH
+}
+
 notion_connected() {
     local token_file=$1
     # MCP discovery can succeed anonymously, and Hermes 0.23.6 can exit 0 on login failure.
@@ -457,6 +481,7 @@ main() {
     if ! as_agent hermes config get mcp_servers.notion >/dev/null 2>&1; then
         as_agent hermes config set mcp_servers.notion '{"url":"https://mcp.notion.com/mcp","auth":"oauth"}'
     fi
+    setup_soul
     if "$node" && ! as_agent hermes node --help >/dev/null 2>&1; then
         if ! as_agent test -f "$agent_home/.hermes/plugins/hermes-node-plugin/plugin.yaml"; then
             as_agent hermes plugins install blaspat/hermes-node-plugin --ref "$node_ref" --yes-deps --enable

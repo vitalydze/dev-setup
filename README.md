@@ -29,6 +29,10 @@ sudo -u caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &
 curl -fsSLO https://raw.githubusercontent.com/vitalydze/dev-setup/main/setup-agent-vps.sh && sudo bash setup-agent-vps.sh
 ```
 
+На новом VPS скрипт создаёт системный файл подкачки `/swapfile` размером 2 ГиБ.
+
+После установки Hermes скрипт добавляет в `SOUL.md` инструкции по работе со Strata через Notion MCP.
+
 Скрипт устанавливает Docker и Docker Compose, включает автозапуск Docker и проверяет доступ от имени `agent`. Пользователь может запускать тесты без `sudo`. Членство в группе `docker` фактически даёт права root на dev VPS.
 
 Если при повторном запуске скрипта `agent` впервые получил доступ к Docker, заново войдите в открытые SSH-сеансы этого пользователя и перезапустите уже работающие процессы Hermes. Для пользовательских служб systemd может потребоваться перезагрузка VPS.
