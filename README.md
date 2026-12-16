@@ -29,7 +29,7 @@ sudo -u caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &
 curl -fsSLO https://raw.githubusercontent.com/vitalydze/dev-setup/main/setup-agent-vps.sh && sudo bash setup-agent-vps.sh
 ```
 
-На новом VPS скрипт создаёт системный файл подкачки `/swapfile` размером 2 ГиБ. Существующий `/swapfile` или прежний `/swap-hermes` сохраняет свой размер и имя.
+На новом VPS скрипт создаёт системный файл подкачки `/swapfile` размером 2 ГиБ.
 
 После установки Hermes скрипт добавляет раздел «Память» в `SOUL.md` пользователя `agent`. Если раздел уже есть, скрипт оставляет его без изменений. После авторизации в Notion агент ищет оглавление по названию Strata и просит ссылку, если точных совпадений нет или их несколько.
 

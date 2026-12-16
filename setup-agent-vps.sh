@@ -35,11 +35,6 @@ BASH
 setup_swap() (
     local swap=/swapfile tmp
 
-    # Не добавляем второй файл подкачки на ранее настроенных VPS.
-    if [[ -e /swap-hermes && ! -e $swap ]]; then
-        swap=/swap-hermes
-    fi
-
     if [[ -L $swap || ( -e $swap && ! -f $swap ) ]]; then
         die "Ожидался обычный файл подкачки: $swap"
     fi
